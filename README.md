@@ -2,6 +2,8 @@
 
 官网：<https://matrix.nexrin.cc> · 文档：[MatrixClass-Docs](https://github.com/MatrixClass/MatrixClass-Docs) · 下载：[Releases](https://github.com/MatrixClass/MatrixClass/releases)
 
+[![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/matrixclass)
+
 矩联电子教室 MatrixClass 是一套面向局域网教室环境的教师端与学生端软件，使用 Go 和 MyGo 原生 UI 开发，采用 KCP/SMUX 进行局域网通信，提供屏幕广播、屏幕监控、课堂消息、文件分发、作业收取、随堂测验、点名签到、远程控制和管控策略等功能。
 
 ![教师端设备视图](docs/images/teacher-device-view.png)
