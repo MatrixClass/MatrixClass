@@ -77,7 +77,7 @@ type d3d11Texture2DDesc struct {
 }
 
 type d3d11MappedSubresource struct {
-	PData      uintptr
+	PData      *byte
 	RowPitch   uint32
 	DepthPitch uint32
 }
@@ -484,7 +484,7 @@ func (c *ScreenCapturer) captureDXGI() (int, int, bool, error) {
 	comCall(d.ctx, 47, d.staging, tex)
 
 	var mapped d3d11MappedSubresource
-	if r := comCall(d.ctx, 14, d.staging, 0, d3d11MapRead, 0, uintptr(unsafe.Pointer(&mapped))); int32(r) < 0 || mapped.PData == 0 {
+	if r := comCall(d.ctx, 14, d.staging, 0, d3d11MapRead, 0, uintptr(unsafe.Pointer(&mapped))); int32(r) < 0 || mapped.PData == nil {
 		return 0, 0, false, fmt.Errorf("media: ID3D11DeviceContext::Map failed: 0x%08x", uint32(r))
 	}
 	defer comCall(d.ctx, 15, d.staging, 0)
@@ -497,7 +497,7 @@ func (c *ScreenCapturer) captureDXGI() (int, int, bool, error) {
 	if h > 0 && pitch > maxInt/h {
 		return 0, 0, false, ErrBufferTooSmall
 	}
-	srcSlice := unsafe.Slice((*byte)(unsafe.Pointer(mapped.PData)), pitch*h)
+	srcSlice := unsafe.Slice(mapped.PData, pitch*h)
 	c.rgbaBuf = bgraToRGBA(srcSlice, c.rgbaBuf, w, h, pitch)
 	return w, h, true, nil
 }
@@ -614,11 +614,11 @@ func comMethod(obj uintptr, index int) uintptr {
 	if obj == 0 || index < 0 {
 		return 0
 	}
-	vtbl := *(*uintptr)(unsafe.Pointer(obj))
-	if vtbl == 0 {
+	vtbl := *(*unsafe.Pointer)(unsafe.Pointer(obj))
+	if vtbl == nil {
 		return 0
 	}
-	return *(*uintptr)(unsafe.Pointer(vtbl + uintptr(index)*unsafe.Sizeof(uintptr(0))))
+	return *(*uintptr)(unsafe.Add(vtbl, uintptr(index)*unsafe.Sizeof(uintptr(0))))
 }
 
 func comCall(obj uintptr, index int, args ...uintptr) uintptr {

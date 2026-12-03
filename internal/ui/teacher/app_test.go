@@ -191,6 +191,36 @@ func TestTeacherConsoleViewsAndTabs(t *testing.T) {
 	}
 }
 
+func TestBroadcastAudienceAndTheatreReconnect(t *testing.T) {
+	app, _, _, _ := newTestTeacherApp()
+	ids := []string{"selected"}
+	app.startTargetedBroadcast(ids)
+	ids[0] = "outsider"
+	app.applyBroadcastState()
+	if !app.BroadcastingTo("selected") || app.BroadcastingTo("outsider") {
+		t.Fatal("selection lost on reconfiguration")
+	}
+	app.ToggleBroadcast()
+	if app.BroadcastingTo("selected") {
+		t.Fatal("stopped broadcast remained active")
+	}
+	app.ToggleBroadcast()
+	if !app.BroadcastingTo("outsider") {
+		t.Fatal("whole-class broadcast retained stale selection")
+	}
+	app.ToggleBroadcast()
+	app.theatre = core.TheatreState{Media: "lesson.mp4", StreamURL: "http://teacher/video", Position: 21}
+	app.publishTheatrePlayback()
+	state, ok := app.CurrentTheatrePlayback()
+	if !ok || state != app.theatre || app.Broadcasting() {
+		t.Fatal("paused theatre not restored independently")
+	}
+	app.stopTheatrePlayback()
+	if _, ok := app.CurrentTheatrePlayback(); ok {
+		t.Fatal("stopped theatre was advertised")
+	}
+}
+
 func TestTeacherAppStartCloseIsIdempotentAndCancelsFileWork(t *testing.T) {
 	files := &blockingTeacherFiles{started: make(chan struct{}), cancelled: make(chan struct{})}
 	app := New(Options{Services: Services{Files: files, Classroom: demo.NewClassroom()}})

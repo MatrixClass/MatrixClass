@@ -16,7 +16,7 @@ func TestWindowsInputEmptyAndRawMapping(t *testing.T) {
 }
 
 func TestWindowsLockKeyGuardRejectsNullHookData(t *testing.T) {
-	if shouldBlockLockedKey(wmKeyDown, 0) {
+	if shouldBlockLockedKey(wmKeyDown, nil) {
 		t.Fatal("nil low-level keyboard hook data must not be blocked")
 	}
 }

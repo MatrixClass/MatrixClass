@@ -313,12 +313,7 @@ func (a *App) attachStudentContextMenu(elem ui.Element, st core.StudentInfo) {
 			}, targets)
 		}
 		if m.Item(prefix + "屏幕广播").Chosen() {
-			a.broadcasting = true
-			a.syncRuntimeFlags()
-			cfg := a.CurrentBroadcastConfig()
-			a.activeModeLabel = "屏幕广播"
-			a.statusNote = fmt.Sprintf("正在向 %d 台学生广播屏幕", len(targets))
-			a.sendControlEnvelope(protocol.MsgBroadcastStart, cfg, targets)
+			a.startTargetedBroadcast(targets)
 		}
 		if !batch {
 			if m.Item("远程控制").Chosen() {

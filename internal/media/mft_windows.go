@@ -451,9 +451,9 @@ func (m *windowsH264MFT) drainOneOutput(mft uintptr) ([]byte, error) {
 	}
 	defer comRelease(contig)
 
-	var ptr uintptr
+	var ptr *byte
 	var maxLen, curLen uint32
-	if r := comCall(contig, 3, uintptr(unsafe.Pointer(&ptr)), uintptr(unsafe.Pointer(&maxLen)), uintptr(unsafe.Pointer(&curLen))); int32(r) < 0 || ptr == 0 {
+	if r := comCall(contig, 3, uintptr(unsafe.Pointer(&ptr)), uintptr(unsafe.Pointer(&maxLen)), uintptr(unsafe.Pointer(&curLen))); int32(r) < 0 || ptr == nil {
 		return nil, ErrMFTUnavailable
 	}
 	if curLen > maxLen {
@@ -463,7 +463,7 @@ func (m *windowsH264MFT) drainOneOutput(mft uintptr) ([]byte, error) {
 
 	out := make([]byte, curLen)
 	if curLen > 0 {
-		copy(out, unsafe.Slice((*byte)(unsafe.Pointer(ptr)), curLen))
+		copy(out, unsafe.Slice(ptr, curLen))
 	}
 	return out, nil
 }
@@ -495,9 +495,9 @@ func createMFSampleFromBytes(data []byte, sampleTime, duration int64) (uintptr, 
 	if int32(hr) < 0 || buf == 0 {
 		return 0, ErrMFTUnavailable
 	}
-	var ptr uintptr
+	var ptr *byte
 	var maxLen, curLen uint32
-	if r := comCall(buf, 3, uintptr(unsafe.Pointer(&ptr)), uintptr(unsafe.Pointer(&maxLen)), uintptr(unsafe.Pointer(&curLen))); int32(r) < 0 || ptr == 0 {
+	if r := comCall(buf, 3, uintptr(unsafe.Pointer(&ptr)), uintptr(unsafe.Pointer(&maxLen)), uintptr(unsafe.Pointer(&curLen))); int32(r) < 0 || ptr == nil {
 		comRelease(buf)
 		return 0, ErrMFTUnavailable
 	}
@@ -505,7 +505,7 @@ func createMFSampleFromBytes(data []byte, sampleTime, duration int64) (uintptr, 
 		comRelease(buf)
 		return 0, ErrBufferTooSmall
 	}
-	copy(unsafe.Slice((*byte)(unsafe.Pointer(ptr)), len(data)), data)
+	copy(unsafe.Slice(ptr, len(data)), data)
 	comCall(buf, 4)
 	comCall(buf, 6, uintptr(len(data)))
 

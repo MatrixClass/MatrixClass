@@ -115,7 +115,7 @@ func (a *App) buildMyTheatreTab(c *ui.Context, pal theme.Palette) {
 				if a.theatrePlayer != nil {
 					a.theatrePlayer.Seek(time.Duration(pos * float64(time.Second)))
 				}
-				a.sendControlEnvelope(protocol.MsgTheatreControl, a.theatre, nil)
+				a.publishTheatrePlayback()
 			}
 		})
 	})
@@ -128,6 +128,7 @@ func (a *App) toggleTheatrePlayback() {
 		return
 	}
 	a.theatre.Playing = !a.theatre.Playing
+	a.theatre.Position = a.theatrePlayer.Position().Seconds()
 	a.theatre.Stopped = false
 	if a.theatrePlayer != nil {
 		if a.theatre.Playing {
@@ -143,7 +144,7 @@ func (a *App) toggleTheatrePlayback() {
 		a.activeModeLabel = "待机监听"
 		a.statusNote = "网络影院已暂停"
 	}
-	a.sendControlEnvelope(protocol.MsgTheatreControl, a.theatre, nil)
+	a.publishTheatrePlayback()
 }
 
 func (a *App) stopTheatrePlayback() {
@@ -156,7 +157,7 @@ func (a *App) stopTheatrePlayback() {
 	}
 	a.activeModeLabel = "待机监听"
 	a.statusNote = "网络影院已停止"
-	a.sendControlEnvelope(protocol.MsgTheatreControl, a.theatre, nil)
+	a.publishTheatrePlayback()
 }
 
 func (a *App) openVideoPicker() {
@@ -182,18 +183,46 @@ func (a *App) loadLocalVideo(path string) {
 	}
 	p, err := video.Open(path)
 	if err != nil {
-		a.theatre.Media = path
-		a.statusNote = "视频打开失败 (改用屏幕演示): " + err.Error()
+		a.stopTheatrePlayback()
+		a.statusNote = "视频打开失败: " + err.Error()
 		return
 	}
 	p.SetVolume(a.volume / 100.0)
 	a.theatrePlayer = p
 	a.theatre.Media = path
 	a.theatre.Playing = true
+	a.theatre.Stopped = false
+	a.theatre.Position = 0
+	a.theatre.Duration = p.Duration().Seconds()
 	a.activeModeLabel = "网络影院"
 	a.statusNote = "网络影院正在播放: " + path
 	a.theatre.StreamURL = a.theatreStreamURL
+	a.publishTheatrePlayback()
+}
+
+type theatrePlayback struct {
+	state core.TheatreState
+	at    time.Time
+}
+
+func (a *App) publishTheatrePlayback() {
+	a.theatreSnapshot.Store(&theatrePlayback{state: a.theatre, at: time.Now()})
 	a.sendControlEnvelope(protocol.MsgTheatreControl, a.theatre, nil)
+}
+
+func (a *App) CurrentTheatrePlayback() (core.TheatreState, bool) {
+	snapshot := a.theatreSnapshot.Load()
+	if snapshot == nil || snapshot.state.Stopped || snapshot.state.Media == "" || snapshot.state.StreamURL == "" {
+		return core.TheatreState{}, false
+	}
+	state := snapshot.state
+	if state.Playing {
+		state.Position += time.Since(snapshot.at).Seconds()
+		if state.Duration > 0 {
+			state.Position = min(state.Position, state.Duration)
+		}
+	}
+	return state, true
 }
 
 func (a *App) TheatrePlaying() bool {
@@ -201,9 +230,8 @@ func (a *App) TheatrePlaying() bool {
 }
 
 func (a *App) TheatreMediaPath() string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.theatre.Media
+	state, _ := a.CurrentTheatrePlayback()
+	return state.Media
 }
 
 func (a *App) SetTheatreStreamURL(url string) {

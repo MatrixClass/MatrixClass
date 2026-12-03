@@ -32,7 +32,7 @@ func TestWindowsNativeABIAndBufferGuards(t *testing.T) {
 }
 
 func TestWindowsNativeHelpersRejectNilOrInvalidFormats(t *testing.T) {
-	got := parseWaveFormat(0)
+	got := parseWaveFormat(nil)
 	if got.SampleRate != 48000 || got.Channels != 2 || got.Bits != 16 {
 		t.Fatalf("nil wave format fallback = %+v", got)
 	}

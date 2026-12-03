@@ -164,11 +164,11 @@ func (b *WindowsLockBackend) runHookLoop(readyCh chan<- error, doneCh chan struc
 	defer close(doneCh)
 
 	tid := windows.GetCurrentThreadId()
-	cb := syscall.NewCallback(func(nCode int32, wParam uintptr, lParam uintptr) uintptr {
+	cb := syscall.NewCallback(func(nCode int32, wParam uintptr, lParam *kbdllHookStruct) uintptr {
 		if nCode >= 0 && shouldBlockLockedKey(wParam, lParam) {
 			return 1
 		}
-		ret, _, _ := procCallNextHookEx.Call(0, uintptr(nCode), wParam, lParam)
+		ret, _, _ := procCallNextHookEx.Call(0, uintptr(nCode), wParam, uintptr(unsafe.Pointer(lParam)))
 		return ret
 	})
 
@@ -215,14 +215,13 @@ func (b *WindowsLockBackend) runHookLoop(readyCh chan<- error, doneCh chan struc
 	b.mu.Unlock()
 }
 
-func shouldBlockLockedKey(wParam uintptr, lParam uintptr) bool {
-	if lParam == 0 {
+func shouldBlockLockedKey(wParam uintptr, kb *kbdllHookStruct) bool {
+	if kb == nil {
 		return false
 	}
 	if wParam != wmKeyDown && wParam != wmSysKeyDown {
 		return false
 	}
-	kb := (*kbdllHookStruct)(unsafe.Pointer(lParam))
 	altDown := (kb.flags & llkhfAltDown) != 0
 	switch kb.vkCode {
 	case vkLWin, vkRWin:

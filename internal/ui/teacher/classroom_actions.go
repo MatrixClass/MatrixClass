@@ -2,6 +2,7 @@ package teacher
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,16 +17,47 @@ func (a *App) ToggleBroadcast() {
 
 func (a *App) applyBroadcastState() {
 	a.syncRuntimeFlags()
+	targets, active := a.BroadcastTargets()
 	if a.broadcasting {
+		if !active {
+			a.broadcastAudience.Store(&targets)
+		}
 		cfg := a.CurrentBroadcastConfig()
 		a.activeModeLabel = "屏幕广播"
 		a.statusNote = fmt.Sprintf("正在向全班广播教师屏幕 (%s)", cfg.Mode)
-		a.sendControlEnvelope(protocol.MsgBroadcastStart, cfg, nil)
+		a.sendControlEnvelope(protocol.MsgBroadcastStart, cfg, targets)
 	} else {
+		a.broadcastAudience.Store(nil)
 		a.activeModeLabel = "待机监听"
 		a.statusNote = "已停止屏幕广播"
-		a.sendControlEnvelope(protocol.MsgBroadcastStop, nil, nil)
+		a.sendControlEnvelope(protocol.MsgBroadcastStop, nil, targets)
 	}
+}
+
+func (a *App) BroadcastTargets() ([]string, bool) {
+	if targets := a.broadcastAudience.Load(); targets != nil {
+		return slices.Clone(*targets), true
+	}
+	return nil, false
+}
+
+func (a *App) BroadcastingTo(id string) bool {
+	targets, active := a.BroadcastTargets()
+	return active && (targets == nil || slices.Contains(targets, id))
+}
+
+func (a *App) startTargetedBroadcast(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	if prior, active := a.BroadcastTargets(); active {
+		a.sendControlEnvelope(protocol.MsgBroadcastStop, nil, prior)
+	}
+	targets := slices.Clone(ids)
+	a.broadcastAudience.Store(&targets)
+	a.broadcasting = true
+	a.applyBroadcastState()
+	a.statusNote = fmt.Sprintf("正在向 %d 台学生广播屏幕", len(targets))
 }
 
 func (a *App) CurrentBroadcastConfig() core.BroadcastConfig {

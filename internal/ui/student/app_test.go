@@ -321,6 +321,10 @@ func TestStudentCheckInRequiresManualClassName(t *testing.T) {
 
 func TestStudentTheatreStateUsesDedicatedMode(t *testing.T) {
 	app := newTestStudentApp()
+	app.SetTheatreState(core.TheatreState{Media: "lesson.mp4", StreamURL: "http://teacher/video", Position: 20})
+	if app.Mode() != ModeTheatre {
+		t.Fatal("rejoining a paused theatre must open the theatre viewer")
+	}
 	app.SetTheatreState(core.TheatreState{Playing: true, Media: `C:\lesson\network-theatre.mp4`})
 	if app.Mode() != ModeTheatre {
 		t.Fatalf("expected dedicated theatre mode, got %d", app.Mode())

@@ -309,7 +309,7 @@ func (m *Manager) processIncomingMulticastPacket(pkt []byte) bool {
 		if _, err := DecodeFECPacket(pkt); err == nil {
 			block, ready, err := m.fecDecoder.DecodeBlock(pkt)
 			if err != nil || !ready || len(block) < 8 {
-				return true
+				return false
 			}
 			seq := binary.BigEndian.Uint64(block[0:8])
 			frame := block[8:]
@@ -355,12 +355,14 @@ func (m *Manager) processIncomingMulticastPacket(pkt []byte) bool {
 		m.mcastReasm[seq] = rasm
 	}
 	var completed []byte
+	assembled := false
 	if rasm.chunks[idx] == nil {
 		c := make([]byte, len(payload))
 		copy(c, payload)
 		rasm.chunks[idx] = c
 		rasm.received++
 		if rasm.received == rasm.total {
+			assembled = true
 			totalLen := 0
 			for _, ch := range rasm.chunks {
 				totalLen += len(ch)
@@ -384,7 +386,7 @@ func (m *Manager) processIncomingMulticastPacket(pkt []byte) bool {
 	if completed != nil {
 		m.emitMulticastFrame(completed)
 	}
-	return true
+	return assembled
 }
 
 func (m *Manager) recordDeliveredLocked(seq uint64) {
@@ -542,7 +544,7 @@ func (m *Manager) BroadcastMulticast(frame []byte) error {
 		}
 		for _, shard := range shards {
 			if err := m.writeMulticastPacket(mcastConn, mcastTarget, shard); err != nil {
-				return err
+				return m.sendFallbackToAll(seq, stored)
 			}
 		}
 		if len(unconfirmed) > 0 {
@@ -572,7 +574,7 @@ func (m *Manager) BroadcastMulticast(frame []byte) error {
 		copy(pkt[mcastHeaderSize:], stored[start:end])
 		if err := m.writeMulticastPacket(mcastConn, mcastTarget, pkt); err != nil {
 			m.mcastTxMu.Unlock()
-			return err
+			return m.sendFallbackToAll(seq, stored)
 		}
 		if idx > 0 && idx%16 == 0 && m.mcastLimiter == nil {
 			runtime.Gosched()
@@ -710,6 +712,17 @@ func interfaceHasRoutableIPv4(iface net.Interface) bool {
 }
 
 func (m *Manager) sendFallbackToAll(seq uint64, data []byte) error {
+	return m.sendFallback(seq, data, nil)
+}
+
+func (m *Manager) SendTargetedFrame(frame []byte, targets []string) error {
+	if len(targets) == 0 {
+		return ErrNoSession
+	}
+	return m.sendFallback(m.mcastSeq.Add(1), frame, targets)
+}
+
+func (m *Manager) sendFallback(seq uint64, data []byte, targets []string) error {
 	payload, err := json.Marshal(mediaFallbackPayload{Seq: seq, Data: data})
 	if err != nil {
 		return err
@@ -720,7 +733,7 @@ func (m *Manager) sendFallbackToAll(seq uint64, data []byte) error {
 		Timestamp: time.Now().UnixMilli(),
 		Payload:   payload,
 	}
-	return m.BroadcastControl(env, nil)
+	return m.BroadcastControl(env, targets)
 }
 
 func (m *Manager) unconfirmedSessionsLocked() []*SmuxSession {

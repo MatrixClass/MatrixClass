@@ -28,8 +28,8 @@ func TestMulticastReassemblyRejectsInconsistentChunks(t *testing.T) {
 	var frames [][]byte
 	m.OnMulticastData(func(frame []byte) { frames = append(frames, frame) })
 
-	if !m.processIncomingMulticastPacket(buildMcastPacket(5, 0, 2, []byte("ab"))) {
-		t.Fatal("first chunk rejected")
+	if m.processIncomingMulticastPacket(buildMcastPacket(5, 0, 2, []byte("ab"))) {
+		t.Fatal("incomplete frame confirmed multicast delivery")
 	}
 	// Same seq, larger total and an index beyond the original chunk slice:
 	// previously indexed out of range and panicked.
@@ -44,6 +44,93 @@ func TestMulticastReassemblyRejectsInconsistentChunks(t *testing.T) {
 	}
 	if len(frames) != 1 || string(frames[0]) != "abcd" {
 		t.Fatalf("frames = %q, want [abcd]", frames)
+	}
+}
+
+func TestFallbackRecipientsAndUDPWriteFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	teacher := NewManager(WithDiscoveryConfig(DiscoveryConfig{Port: 0}))
+	defer teacher.Close()
+	connected := make(chan core.Session, 2)
+	teacher.OnSession(func(sess core.Session) { connected <- sess })
+	if err := teacher.StartTeacher(ctx, "127.0.0.1:0", protocol.DiscoveryBeacon{Channel: "1"}); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	var receivers []chan string
+	for range 2 {
+		client := NewManager(WithTeacherAddr(teacher.listener.Addr().String()), WithDiscoveryConfig(DiscoveryConfig{Port: 0}))
+		defer client.Close()
+		frames := make(chan string, 4)
+		client.OnMulticastData(func(frame []byte) { frames <- string(frame) })
+		if err := client.StartStudent(ctx, "1"); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.SendTo("", protocol.Envelope{Type: protocol.MsgPing}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case sess := <-connected:
+			ids = append(ids, sess.ID())
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		receivers = append(receivers, frames)
+	}
+	if err := teacher.SendTargetedFrame([]byte("private"), ids[:1]); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := teacher.LookupRingFrame(teacher.mcastSeq.Load()); ok {
+		t.Fatal("targeted data entered the shared retransmit ring")
+	}
+	closed, err := net.ListenUDP("udp4", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed.Close()
+	teacher.mu.Lock()
+	teacher.mcastConn = closed
+	teacher.mcastTarget = &net.UDPAddr{IP: net.IPv4(239, 1, 1, 1), Port: 12345}
+	teacher.mu.Unlock()
+	teacher.mcastSenders = []*net.UDPConn{closed}
+	teacher.mcastSendersAt = time.Now()
+	if err := teacher.BroadcastMulticast([]byte("public")); err != nil {
+		t.Fatal(err)
+	}
+	teacher.fecEncoder, err = NewFECEncoder(2, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := teacher.BroadcastMulticast([]byte("fec")); err != nil {
+		t.Fatal(err)
+	}
+	for index, want := range [][]string{{"private", "public", "fec"}, {"public", "fec"}} {
+		for _, expected := range want {
+			select {
+			case got := <-receivers[index]:
+				if got != expected {
+					t.Fatalf("receiver %d got %q want %q", index, got, expected)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		}
+	}
+}
+
+func TestOnlyReconstructedFECFrameConfirmsMulticast(t *testing.T) {
+	manager := NewManager(WithMulticastFEC(2, 1))
+	defer manager.Close()
+	shards, err := manager.fecEncoder.EncodeBlock([]byte("sequenceframe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manager.processIncomingMulticastPacket(shards[0]) {
+		t.Fatal("first FEC shard confirmed delivery")
+	}
+	if !manager.processIncomingMulticastPacket(shards[2]) {
+		t.Fatal("reconstructed FEC frame did not confirm delivery")
 	}
 }
 

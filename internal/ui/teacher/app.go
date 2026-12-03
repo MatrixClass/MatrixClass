@@ -223,7 +223,8 @@ type App struct {
 	onChannelSelected     func(string)
 
 	// Lock-free snapshots for background media/transport goroutines
-	broadcastFlag         atomic.Bool
+	broadcastAudience     atomic.Pointer[[]string]
+	theatreSnapshot       atomic.Pointer[theatrePlayback]
 	broadcastWindowedFlag atomic.Bool
 	voiceFlag             atomic.Bool
 	theatreFlag           atomic.Bool
@@ -515,7 +516,6 @@ func (a *App) persistedChannel() string {
 }
 
 func (a *App) syncRuntimeFlags() {
-	a.broadcastFlag.Store(a.broadcasting)
 	a.broadcastWindowedFlag.Store(a.broadcastWindowed)
 	a.voiceFlag.Store(a.voiceActive)
 	a.theatreFlag.Store(a.theatre.Playing)
@@ -888,7 +888,7 @@ func (a *App) MonitorFPS() float64 { return float64(a.monitorFPSValue.Load()) }
 func (a *App) MonitorQual() float64 {
 	return float64(a.qualValue.Load())
 }
-func (a *App) Broadcasting() bool { return a.broadcastFlag.Load() }
+func (a *App) Broadcasting() bool { return a.broadcastAudience.Load() != nil }
 func (a *App) ScreenLocked() bool {
 	a.lockMu.RLock()
 	defer a.lockMu.RUnlock()

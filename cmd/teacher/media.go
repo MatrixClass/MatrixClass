@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -101,12 +102,13 @@ func (rt *Runtime) broadcastLoop(ctx context.Context) {
 	go func() {
 		var bcastSeq uint64
 		var lastSentAt time.Time
+		var lastTargets []string
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-frameTrigger:
-				active := rt.App.Broadcasting() || rt.App.TheatrePlaying()
+				targets, active := rt.App.BroadcastTargets()
 				if !active {
 					broadcastActive.Store(false)
 					continue
@@ -121,7 +123,7 @@ func (rt *Runtime) broadcastLoop(ctx context.Context) {
 					continue
 				}
 				changed := rt.Media.LastFrameChanged()
-				explicitKF := !broadcastActive.Swap(true) || rt.forceKeyFrame.Swap(false)
+				explicitKF := !broadcastActive.Swap(true) || rt.forceKeyFrame.Swap(false) || !slices.Equal(lastTargets, targets)
 				periodicKF := changed && bcastSeq > 0 && bcastSeq%150 == 0
 				forceKF := explicitKF || periodicKF
 				if !forceKF && !changed && time.Since(lastSentAt) < 2500*time.Millisecond {
@@ -136,7 +138,15 @@ func (rt *Runtime) broadcastLoop(ctx context.Context) {
 				if err != nil {
 					continue
 				}
-				_ = rt.Transport.BroadcastMulticast(encoded)
+				if current, active := rt.App.BroadcastTargets(); !active || !slices.Equal(targets, current) {
+					continue
+				}
+				lastTargets = targets
+				if len(targets) == 0 {
+					_ = rt.Transport.BroadcastMulticast(encoded)
+				} else {
+					_ = rt.Transport.SendTargetedFrame(encoded, rt.broadcastSessionIDs(targets))
+				}
 			}
 		}
 	}()
@@ -148,7 +158,7 @@ func (rt *Runtime) broadcastLoop(ctx context.Context) {
 		case <-ticker.C:
 			rt.syncAudioCapture()
 			rt.Transport.SetMulticastEnabled(rt.App.UseMulticast())
-			if rt.App.Broadcasting() || rt.App.TheatrePlaying() {
+			if rt.App.Broadcasting() {
 				select {
 				case frameTrigger <- struct{}{}:
 				default:
@@ -164,7 +174,7 @@ func (rt *Runtime) syncAudioCapture() {
 	wantMode := ""
 	if rt.App.VoiceActive() {
 		wantMode = "voice"
-	} else if rt.App.Broadcasting() || rt.App.TheatrePlaying() {
+	} else if rt.App.Broadcasting() {
 		wantMode = "loopback"
 	}
 
@@ -211,6 +221,32 @@ func (rt *Runtime) syncAudioCapture() {
 		}
 		env.Channel = rt.channel
 		env.Timestamp = time.Now().UnixMilli()
-		_ = rt.Transport.BroadcastControl(env, nil)
+		var targets []string
+		if loopback {
+			var active bool
+			targets, active = rt.App.BroadcastTargets()
+			if !active {
+				return
+			}
+			if len(targets) > 0 {
+				targets = rt.broadcastSessionIDs(targets)
+				if len(targets) == 0 {
+					return
+				}
+			}
+		}
+		_ = rt.Transport.BroadcastControl(env, targets)
 	})
+}
+
+func (rt *Runtime) broadcastSessionIDs(students []string) []string {
+	rt.sessMu.RLock()
+	defer rt.sessMu.RUnlock()
+	var targets []string
+	for sessionID, studentID := range rt.sessionStudents {
+		if slices.Contains(students, studentID) {
+			targets = append(targets, sessionID)
+		}
+	}
+	return targets
 }

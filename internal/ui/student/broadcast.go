@@ -116,8 +116,7 @@ func (a *App) StartTheatre(windowed bool) {
 // file is opened when the corresponding file-transfer task completes.
 func (a *App) SetTheatreState(state core.TheatreState) {
 	a.mu.Lock()
-	streamChanged := strings.TrimSpace(state.StreamURL) != "" && strings.TrimSpace(state.StreamURL) != a.theatreStreamURL
-	wasPlaying := a.theatrePlaying
+	streamChanged := strings.TrimSpace(state.StreamURL) != a.theatreStreamURL || filepath.Base(strings.TrimSpace(state.Media)) != a.theatreMedia
 	a.theatreMedia = filepath.Base(strings.TrimSpace(state.Media))
 	a.theatreStreamURL = strings.TrimSpace(state.StreamURL)
 	a.theatrePlaying = state.Playing
@@ -125,61 +124,43 @@ func (a *App) SetTheatreState(state core.TheatreState) {
 	if !state.Playing && !state.Stopped {
 		a.statusNote = "网络影院已暂停"
 	}
-	p := a.theatrePlayer
-	position := state.Position
-	a.mu.Unlock()
-	if p != nil {
-		if state.Playing && math.Abs(p.Position().Seconds()-position) > 0.75 {
-			p.Seek(time.Duration(position * float64(time.Second)))
-		}
-		if state.Playing {
-			p.Play()
-		} else {
-			p.Pause()
-		}
-	}
-	if state.Playing && (streamChanged || a.theatrePlayer == nil) {
-		a.StartTheatre(true)
-		if state.StreamURL != "" {
-			a.OpenTheatreStream(state.StreamURL, state.Position)
-		}
-	} else if state.Playing && !wasPlaying {
-		a.StartTheatre(true)
-	} else {
-		if state.Stopped {
-			a.ShowFloatingBar()
-		}
-	}
-}
-
-// OpenTheatreStream opens the teacher-hosted media stream without downloading
-// the complete video to the student machine.
-func (a *App) OpenTheatreStream(streamURL string, position float64) {
-	streamURL = strings.TrimSpace(streamURL)
-	if streamURL == "" {
-		return
-	}
-	a.mu.Lock()
 	w := a.win
-	playing := a.theatrePlaying
+	wasTheatre := a.mode == ModeTheatre
+	active := !state.Stopped && (state.Playing || state.StreamURL != "")
+	if active {
+		a.mode = ModeTheatre
+		a.broadcastWindow = true
+	} else if state.Stopped && wasTheatre {
+		a.mode = ModeBar
+	}
 	a.mu.Unlock()
 	if w == nil {
 		return
 	}
 	w.Update(func() {
-		p, err := video.OpenURL(streamURL)
-		if err != nil {
-			a.SetStatusNote("网络影院流打开失败: " + err.Error())
+		a.syncWindowOnMain(w, active || wasTheatre, active && !wasTheatre)
+		if a.theatrePlayer != nil && (state.Stopped || streamChanged) {
+			a.theatrePlayer.Close()
+			a.theatrePlayer = nil
+		}
+		if !active {
 			return
 		}
-		if a.theatrePlayer != nil {
-			a.theatrePlayer.Close()
+		if a.theatrePlayer == nil {
+			if state.StreamURL == "" {
+				return
+			}
+			player, err := video.OpenURL(state.StreamURL)
+			if err != nil {
+				a.SetStatusNote("网络影院流打开失败: " + err.Error())
+				return
+			}
+			a.theatrePlayer = player.SetLoop(false)
 		}
-		a.theatrePlayer = p.SetLoop(false)
-		if position > 0 {
-			a.theatrePlayer.Seek(time.Duration(position * float64(time.Second)))
+		if math.Abs(a.theatrePlayer.Position().Seconds()-state.Position) > 0.25 {
+			a.theatrePlayer.Seek(time.Duration(state.Position * float64(time.Second)))
 		}
-		if playing {
+		if state.Playing {
 			a.theatrePlayer.Play()
 		} else {
 			a.theatrePlayer.Pause()
@@ -243,8 +224,12 @@ func (a *App) buildBroadcastView(c *ui.Context, pal theme.Palette) {
 			mode := a.mode
 			player := a.theatrePlayer
 			a.mu.Unlock()
-			if mode == ModeTheatre && player != nil {
-				ui.Video(c, player).Fill().Fit(ui.Contain)
+			if mode == ModeTheatre {
+				if player != nil {
+					ui.Video(c, player).Fill().Fit(ui.Contain)
+				} else {
+					ui.Text(c, "正在加载网络影院视频…")
+				}
 				return
 			}
 			a.mu.Lock()

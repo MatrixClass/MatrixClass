@@ -156,7 +156,7 @@ func (a *AudioEngine) captureLoop(loopback bool, onFrame func(*core.AudioFrame),
 							if int32(hr) < 0 || pktFrames == 0 {
 								break
 							}
-							var dataPtr uintptr
+							var dataPtr *byte
 							var numFrames uint32
 							var flags uint32
 							var devPos, qpcPos uint64
@@ -175,14 +175,14 @@ func (a *AudioEngine) captureLoop(loopback bool, onFrame func(*core.AudioFrame),
 								break
 							}
 							if numFrames > 0 {
-								silentFrame := flags&audclntBufferSilent != 0 || dataPtr == 0
+								silentFrame := flags&audclntBufferSilent != 0 || dataPtr == nil
 								if !silentFrame {
 									frameBytes, ok := wasapiFrameBytes(numFrames, fmtInfo)
 									if !ok {
 										comCall(capClient, 4, uintptr(numFrames))
 										continue
 									}
-									raw := unsafe.Slice((*byte)(unsafe.Pointer(dataPtr)), frameBytes)
+									raw := unsafe.Slice(dataPtr, frameBytes)
 									pcm := convertToPCM16(raw, fmtInfo)
 									if !isPCM16Silent(pcm) {
 										a.mu.Lock()
@@ -273,13 +273,13 @@ func (a *AudioEngine) PlayFrame(frame *core.AudioFrame) error {
 		return nil
 	}
 
-	var dstPtr uintptr
-	if hr := comCall(a.render.renderClient, 3, uintptr(writeFrames), uintptr(unsafe.Pointer(&dstPtr))); int32(hr) < 0 || dstPtr == 0 {
+	var dstPtr *byte
+	if hr := comCall(a.render.renderClient, 3, uintptr(writeFrames), uintptr(unsafe.Pointer(&dstPtr))); int32(hr) < 0 || dstPtr == nil {
 		a.releaseRenderLocked()
 		return nil
 	}
 	copyBytes := writeFrames * outFrameStride
-	copy(unsafe.Slice((*byte)(unsafe.Pointer(dstPtr)), copyBytes), outBytes[:copyBytes])
+	copy(unsafe.Slice(dstPtr, copyBytes), outBytes[:copyBytes])
 	comCall(a.render.renderClient, 4, uintptr(writeFrames), 0)
 
 	if !a.render.started {
@@ -449,27 +449,26 @@ func createAudioClient(dataFlow uintptr, extraFlags uint32, desiredRate, desired
 		}
 	}
 
-	var mixPtr uintptr
-	if r := comCall(client, 8, uintptr(unsafe.Pointer(&mixPtr))); int32(r) < 0 || mixPtr == 0 {
+	var mixPtr *waveFormatEx
+	if r := comCall(client, 8, uintptr(unsafe.Pointer(&mixPtr))); int32(r) < 0 || mixPtr == nil {
 		comRelease(client)
 		return 0, wasapiFormat{}, fmt.Errorf("media: GetMixFormat failed: 0x%08x", uint32(r))
 	}
-	defer procCoTaskMemFree.Call(mixPtr)
+	defer procCoTaskMemFree.Call(uintptr(unsafe.Pointer(mixPtr)))
 
 	fmtInfo := parseWaveFormat(mixPtr)
 	initFlags := extraFlags &^ (audclntStreamFlagsAutoConvertPCM | audclntStreamFlagsSrcDefaultQual)
-	if r := comCall(client, 3, audclntShareModeShared, uintptr(initFlags), bufDuration100ns, 0, mixPtr, 0); int32(r) < 0 {
+	if r := comCall(client, 3, audclntShareModeShared, uintptr(initFlags), bufDuration100ns, 0, uintptr(unsafe.Pointer(mixPtr)), 0); int32(r) < 0 {
 		comRelease(client)
 		return 0, wasapiFormat{}, fmt.Errorf("media: IAudioClient::Initialize failed: 0x%08x", uint32(r))
 	}
 	return client, fmtInfo, nil
 }
 
-func parseWaveFormat(ptr uintptr) wasapiFormat {
-	if ptr == 0 {
+func parseWaveFormat(wfx *waveFormatEx) wasapiFormat {
+	if wfx == nil {
 		return wasapiFormat{SampleRate: 48000, Channels: 2, Bits: 16}
 	}
-	wfx := (*waveFormatEx)(unsafe.Pointer(ptr))
 	info := wasapiFormat{
 		SampleRate: int(wfx.NSamplesPerSec),
 		Channels:   int(wfx.NChannels),
@@ -477,7 +476,7 @@ func parseWaveFormat(ptr uintptr) wasapiFormat {
 		IsFloat:    wfx.WFormatTag == waveFormatIEEEFloat,
 	}
 	if wfx.WFormatTag == waveFormatTagExtensible && wfx.CbSize >= 22 {
-		ext := (*waveFormatExtensible)(unsafe.Pointer(ptr))
+		ext := (*waveFormatExtensible)(unsafe.Pointer(wfx))
 		if ext.SubFormat == ksSubformatIEEEFloat {
 			info.IsFloat = true
 		} else if ext.SubFormat == ksSubformatPCM {

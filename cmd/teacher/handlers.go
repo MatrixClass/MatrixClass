@@ -77,12 +77,18 @@ func (rt *Runtime) wireHandlers() {
 				if rt.Store != nil {
 					_ = rt.Store.UpsertStudent(st)
 				}
-				if rt.App.Broadcasting() || rt.App.TheatrePlaying() {
+				if rt.App.BroadcastingTo(st.ID) {
 					rt.forceKeyFrame.Store(true)
 					if bEnv, err := protocol.NewEnvelope(protocol.MsgBroadcastStart, rt.teacherID, rt.App.CurrentBroadcastConfig()); err == nil {
 						bEnv.Channel = rt.channel
 						bEnv.Timestamp = time.Now().UnixMilli()
 						_ = sess.SendEnvelope(bEnv)
+					}
+				}
+				if state, ok := rt.App.CurrentTheatrePlayback(); ok {
+					if env, err := protocol.NewEnvelope(protocol.MsgTheatreControl, rt.teacherID, state); err == nil {
+						env.Channel = rt.channel
+						_ = sess.SendEnvelope(env)
 					}
 				}
 				if locked, lockMsg := rt.App.ScreenLockedFor(st.ID); locked {
