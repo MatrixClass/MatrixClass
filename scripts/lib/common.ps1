@@ -63,7 +63,7 @@ function Invoke-GoBuild {
         [string]$Goos, [string]$Goarch, [string]$App, [string]$Output,
         [string]$Version, [string[]]$ExtraLdflags = @()
     )
-    $ldflags = @("-s", "-w", "-X", "main.version=$Version") + $ExtraLdflags
+    $ldflags = @("-s", "-w", "-X", "main.version=$Version", "-X", "nexlab/internal/updates.publicKey=$env:MATRIXCLASS_UPDATE_PUBLIC_KEY") + $ExtraLdflags
     $envs = @{ GOOS = $Goos; GOARCH = $Goarch; CGO_ENABLED = "0" }
     if ($Goarch -eq "arm") { $envs.GOARM = "7" }
     Write-Host "  go build $Goos/$Goarch $App -> $Output"

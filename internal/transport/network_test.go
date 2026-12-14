@@ -136,3 +136,16 @@ func containsUDPHost(targets []*net.UDPAddr, host string) bool {
 	}
 	return false
 }
+func TestEmptyMulticastInterfacesAreCached(t *testing.T) {
+	previous := interfaceEnumerator
+	defer func() { interfaceEnumerator = previous }()
+	calls := 0
+	interfaceEnumerator = func() ([]net.Interface, error) { calls++; return nil, nil }
+	manager := NewManager()
+	defer manager.Close()
+	manager.multicastSenders()
+	manager.multicastSenders()
+	if calls != 1 {
+		t.Fatalf("enumerated interfaces %d times", calls)
+	}
+}

@@ -79,6 +79,7 @@ const (
 	MsgRemoteCommandCancel  MsgType = 63
 	MsgExitPasswordReset    MsgType = 64
 	MsgStudentNetworkConfig MsgType = 65
+	MsgPolicyResult         MsgType = 66
 
 	MsgExamPublish MsgType = 60
 	MsgExamAnswer  MsgType = 61

@@ -6,7 +6,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"nexlab/internal/core"
-	"nexlab/internal/protocol"
 	"nexlab/internal/ui/theme"
 )
 
@@ -294,23 +293,7 @@ func (a *App) attachStudentContextMenu(elem ui.Element, st core.StudentInfo) {
 		}
 
 		if m.Item(prefix + "监控屏幕").Chosen() {
-			a.monitoring = true
-			a.mainTab = TabMonitorWall
-			a.activeModeLabel = "屏幕监控"
-			a.statusNote = fmt.Sprintf("正在监控 %d 台学生屏幕", len(targets))
-			a.sendControlEnvelope(protocol.MsgMonitorControl, struct {
-				Active bool `json:"active"`
-				core.MonitorConfig
-			}{
-				Active: true,
-				MonitorConfig: core.MonitorConfig{
-					FPS:       int(a.monitorFPS),
-					Quality:   int(a.monitorQual),
-					Width:     320,
-					Height:    180,
-					TargetIDs: targets,
-				},
-			}, targets)
+			a.startTargetedMonitor(targets)
 		}
 		if m.Item(prefix + "屏幕广播").Chosen() {
 			a.startTargetedBroadcast(targets)

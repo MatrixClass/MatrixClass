@@ -77,6 +77,12 @@ func (rt *Runtime) wireHandlers() {
 				if rt.Store != nil {
 					_ = rt.Store.UpsertStudent(st)
 				}
+				if request, rule := rt.App.PolicyForRegistration(st.ID); request != "" {
+					if syncEnv, err := protocol.NewEnvelope(protocol.MsgPolicySync, rt.teacherID, rule); err == nil {
+						syncEnv.RequestID, syncEnv.Channel, syncEnv.Timestamp = request, rt.channel, time.Now().UnixMilli()
+						_ = sess.SendEnvelope(syncEnv)
+					}
+				}
 				if rt.App.BroadcastingTo(st.ID) {
 					rt.forceKeyFrame.Store(true)
 					if bEnv, err := protocol.NewEnvelope(protocol.MsgBroadcastStart, rt.teacherID, rt.App.CurrentBroadcastConfig()); err == nil {
@@ -101,7 +107,7 @@ func (rt *Runtime) wireHandlers() {
 						_ = sess.SendEnvelope(lEnv)
 					}
 				}
-				if rt.App.Monitoring() {
+				if rt.App.MonitoringStudent(st.ID) {
 					rt.resetStudentDecoder(st.ID + ":monitor")
 					if mEnv, err := protocol.NewEnvelope(protocol.MsgMonitorControl, rt.teacherID, struct {
 						Active bool `json:"active"`
@@ -123,6 +129,11 @@ func (rt *Runtime) wireHandlers() {
 				} else {
 					rt.resetStudentDecoder(st.ID + ":monitor")
 				}
+			}
+		case protocol.MsgPolicyResult:
+			var result core.PolicyResult
+			if json.Unmarshal(env.Payload, &result) == nil {
+				rt.App.RecordPolicyResult(senderID, env.RequestID, result)
 			}
 		case protocol.MsgCheckInSubmit:
 			var req struct {
@@ -206,14 +217,17 @@ func (rt *Runtime) wireHandlers() {
 			if err := json.Unmarshal(env.Payload, &pkt); err == nil && len(pkt.Data) > 0 {
 				rt.Classroom.TouchStudent(senderID)
 				kind := pkt.Kind
-				if kind == "" {
+				if kind != "demo" && kind != "remote" {
+					if !rt.App.MonitoringStudent(senderID) {
+						return
+					}
 					kind = "monitor"
 				}
 				decKey := senderID + ":" + kind
 				frame, err := rt.decodeStudentFrame(decKey, pkt.Data)
 				if err != nil {
 					rt.resetStudentDecoder(decKey)
-					if kind == "monitor" && rt.App.Monitoring() && sess != nil {
+					if kind == "monitor" && rt.App.MonitoringStudent(senderID) && sess != nil {
 						if mEnv, mErr := protocol.NewEnvelope(protocol.MsgMonitorControl, rt.teacherID, struct {
 							Active bool `json:"active"`
 							core.MonitorConfig
@@ -254,7 +268,7 @@ func (rt *Runtime) wireHandlers() {
 
 func requiresRegisteredStudent(msgType protocol.MsgType) bool {
 	switch msgType {
-	case protocol.MsgCheckInSubmit, protocol.MsgHandRaise, protocol.MsgChat,
+	case protocol.MsgPolicyResult, protocol.MsgCheckInSubmit, protocol.MsgHandRaise, protocol.MsgChat,
 		protocol.MsgExamAnswer, protocol.MsgFileRetryReq, protocol.MsgVideoFrame,
 		protocol.MsgRemoteAppListResp, protocol.MsgRemoteAppResult,
 		protocol.MsgRemoteCommandOutput, protocol.MsgRemoteCommandResult:

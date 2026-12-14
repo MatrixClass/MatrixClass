@@ -15,6 +15,7 @@ import (
 	"nexlab/internal/control"
 	"nexlab/internal/core"
 	"nexlab/internal/protocol"
+	"nexlab/internal/transport"
 	"nexlab/internal/ui/demo"
 )
 
@@ -103,11 +104,23 @@ func TestStudentParameterSettingsRequiresExitPassword(t *testing.T) {
 	if app.settingsWin != nil {
 		t.Fatal("parameter settings window must stay closed before password verification")
 	}
-	if hashExitPassword("wrong-password") == app.exitPasswordHash {
-		t.Fatal("wrong password unexpectedly matched the stored password hash")
+	tester := ui.NewTester(app.ExitPasswordView, 420, 250)
+	app.exitPasswordInput = "wrong-password"
+	tester.Frame()
+	if err := tester.Click("验证并继续"); err != nil {
+		t.Fatal(err)
 	}
-	if hashExitPassword("secret-123") != app.exitPasswordHash {
-		t.Fatal("configured password did not match the stored password hash")
+	tester.Frame()
+	if !tester.HasText("密码错误") || tester.HasText("检查更新") || app.passwordMode != passwordModeSettings {
+		t.Fatal("wrong password must keep the update controls locked")
+	}
+	app.exitPasswordInput = "secret-123"
+	if err := tester.Click("验证并继续"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if app.passwordMode == passwordModeSettings || app.ExitAuthorized() {
+		t.Fatal("correct settings password must pass without authorizing exit")
 	}
 }
 
@@ -599,5 +612,36 @@ func TestExamMultiSelectAnswers(t *testing.T) {
 	}
 	if got := splitExamAnswer("包含, 逗号的简答"); len(got) != 1 {
 		t.Fatalf("essay answers must not be split on commas, got %v", got)
+	}
+}
+
+func TestStudentUpdatesAreManualOnly(t *testing.T) {
+	opts := Options{ExitPasswordPath: filepath.Join(t.TempDir(), "password.sha256"), OnNetworkConfigComplete: func(_ transport.NetworkConfig) { t.Fatal("update preference reconnected classroom") }}
+	app := New(opts)
+	defer app.Close()
+	tester := ui.NewTester(app.SettingsView, 480, 540)
+	tester.Frame()
+	if tester.HasText("自动检查更新") || tester.HasText("正在检查更新") {
+		t.Fatal("student settings must not offer or start automatic checks")
+	}
+	if err := tester.Click("检查更新"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.Click("GitHub 直连"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if err := tester.Click("镜像 · gh-proxy.com"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if err := tester.Click("保存"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	reopened := New(opts)
+	defer reopened.Close()
+	if reopened.updatePrefix != "https://gh-proxy.com/" {
+		t.Fatal("update source lost")
 	}
 }

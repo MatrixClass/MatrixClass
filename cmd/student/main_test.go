@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
+	"net/http"
+	"net/url"
 	"testing"
 	"time"
 
+	"nexlab/internal/control"
 	"nexlab/internal/core"
 	"nexlab/internal/protocol"
 	"nexlab/internal/ui/student"
@@ -124,5 +128,55 @@ func TestEnqueueLatestFrameDropsStaleBroadcastFrame(t *testing.T) {
 	}
 	if got := string(<-queue); got != "new" {
 		t.Fatalf("expected latest frame, got %q", got)
+	}
+}
+
+func TestTheatreStreamFollowsTeacherSession(t *testing.T) {
+	for peer, host := range map[string]string{"192.168.9.20:39100": "192.168.9.20", "[::1]:39100": "[::1]"} {
+		got := theatreStreamURL("http://169.254.1.1:39103/matrixclass/theatre", peer)
+		if got != "http://"+host+":39103/matrixclass/theatre" {
+			t.Errorf("unexpected stream for %s: %s", peer, got)
+		}
+	}
+}
+
+func TestClassroomProxyPolicyAndRevoke(t *testing.T) {
+	manager := control.NewManager(control.ManagerOptions{})
+	defer manager.Close()
+	runtime := &Runtime{Control: manager}
+	addr, err := manager.StartDomainProxy("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) { writer.WriteHeader(http.StatusNoContent) })}
+	go server.Serve(upstream)
+	defer server.Close()
+	proxy := &url.URL{Scheme: "http", Host: addr}
+	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(proxy)}}
+	defer client.CloseIdleConnections()
+	for _, step := range []struct {
+		rule   core.PolicyRule
+		status string
+		code   int
+	}{
+		{core.PolicyRule{Mode: "blacklist", BlockedDomains: []string{"127.0.0.1"}}, "proxy", http.StatusForbidden},
+		{core.PolicyRule{Mode: "whitelist", AllowedDomains: []string{"example.com"}}, "proxy", http.StatusForbidden},
+		{core.PolicyRule{Mode: "off"}, "ok", http.StatusNoContent},
+	} {
+		if got := runtime.applyClassroomPolicy(step.rule); got.Status != step.status {
+			t.Fatalf("unexpected result: %+v", got)
+		}
+		response, err := client.Get("http://" + upstream.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != step.code {
+			t.Fatalf("%s: got %d", step.rule.Mode, response.StatusCode)
+		}
 	}
 }

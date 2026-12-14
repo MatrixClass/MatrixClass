@@ -695,3 +695,16 @@ func TestReceiveOfferAcceptsContinuousResumeAfterPartialFile(t *testing.T) {
 		t.Fatalf("resumed file mismatch: got %q err=%v", got, err)
 	}
 }
+func TestReplaceFailurePreservesDestination(t *testing.T) {
+	dir := t.TempDir()
+	destination := filepath.Join(dir, "homework.txt")
+	if err := os.WriteFile(destination, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceFile(filepath.Join(dir, "missing.part"), destination); err == nil {
+		t.Fatal("expected replacement failure")
+	}
+	if data, err := os.ReadFile(destination); err != nil || string(data) != "original" {
+		t.Fatalf("lost existing file: %q, %v", data, err)
+	}
+}

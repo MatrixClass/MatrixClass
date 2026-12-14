@@ -633,3 +633,66 @@ func TestMarkOfflineStudentsReleasesMonitorDecoders(t *testing.T) {
 		t.Fatal("expected offline student's monitor decoder to be released")
 	}
 }
+func TestPolicySnapshotOnKCPRegistration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	address := freeUDPAddr(t)
+	server, err := NewRuntime("1", "policy-test", "teacher", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	if err := server.Start(ctx, address, "teacher"); err != nil {
+		t.Fatal(err)
+	}
+	client := transport.NewManager(transport.WithTeacherAddr(address), transport.WithDiscoveryConfig(transport.DiscoveryConfig{Port: 0}))
+	defer client.Close()
+	received := make(chan protocol.Envelope, 8)
+	client.OnEnvelope(func(_ core.Session, env protocol.Envelope) {
+		if env.Type == protocol.MsgPolicySync {
+			select {
+			case received <- env:
+			case <-ctx.Done():
+			}
+		}
+	})
+	if err := client.StartStudent(ctx, "1"); err != nil {
+		t.Fatal(err)
+	}
+	registration, err := protocol.NewEnvelope(protocol.MsgStudentRegister, "policy-student", core.StudentInfo{ID: "policy-student", Channel: "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SendTo("", registration); err != nil {
+		t.Fatal(err)
+	}
+	waitForTeacherCondition(t, 2*time.Second, func() bool { return len(server.Classroom.ListStudents()) == 1 })
+	for _, expected := range []string{"blacklist", "off"} {
+		if expected == "off" {
+			server.App.RevokeClassroomPolicy()
+		} else {
+			server.App.ApplyClassroomPolicy()
+		}
+		var request string
+		for range 2 {
+			select {
+			case env := <-received:
+				var rule core.PolicyRule
+				if json.Unmarshal(env.Payload, &rule) != nil || rule.Mode != expected || env.RequestID == "" {
+					t.Fatalf("unexpected policy: %+v", env)
+				}
+				if request != "" && env.RequestID != request {
+					t.Fatal("registration changed the policy revision")
+				}
+				if request == "" {
+					request = env.RequestID
+					if err := client.SendTo("", registration); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case <-ctx.Done():
+				t.Fatalf("missing %s policy: %v", expected, ctx.Err())
+			}
+		}
+	}
+}

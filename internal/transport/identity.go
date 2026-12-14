@@ -163,27 +163,41 @@ func NewFileTrust(path string) *FileTrust {
 func (t *FileTrust) Pinned() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.readLocked()
-}
-
-func (t *FileTrust) readLocked() string {
-	raw, err := os.ReadFile(t.path)
-	if err != nil {
-		return ""
-	}
-	fp, err := NormalizeFingerprint(string(raw))
-	if err != nil {
-		return ""
-	}
+	fp, _ := t.readLocked()
 	return fp
 }
 
+func (t *FileTrust) readLocked() (string, error) {
+	raw, err := os.ReadFile(t.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return NormalizeFingerprint(string(raw))
+}
+
 func (t *FileTrust) Accept(pub ed25519.PublicKey) error {
+	return t.checkIdentity(pub, true)
+}
+
+func (t *FileTrust) verifySession(pub ed25519.PublicKey) error {
+	return t.checkIdentity(pub, false)
+}
+
+func (t *FileTrust) checkIdentity(pub ed25519.PublicKey, bind bool) error {
 	fp := Fingerprint(pub)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	pinned := t.readLocked()
+	pinned, err := t.readLocked()
+	if err != nil {
+		return err
+	}
 	if pinned == "" {
+		if !bind {
+			return nil
+		}
 		return t.writeLocked(fp)
 	}
 	if pinned != fp {
@@ -245,4 +259,11 @@ func VerifyBeacon(b protocol.DiscoveryBeacon) (ed25519.PublicKey, error) {
 		return nil, ErrInvalidBeaconSig
 	}
 	return ed25519.PublicKey(pub), nil
+}
+
+func (t *MemoryTrust) verifySession(pub ed25519.PublicKey) error {
+	if pin := t.Pinned(); pin != "" && pin != Fingerprint(pub) {
+		return ErrUntrustedTeacher
+	}
+	return nil
 }

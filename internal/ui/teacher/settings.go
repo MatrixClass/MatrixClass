@@ -10,10 +10,14 @@ import (
 	"nexlab/internal/protocol"
 	"nexlab/internal/transport"
 	"nexlab/internal/ui/theme"
+	"nexlab/internal/updates"
 )
 
 // openSettings shows the settings modal with the channel draft reset.
 func (a *App) openSettings() {
+	a.updateDraft = updates.NewSource(a.updatePrefix)
+	a.autoCheckDraft = a.autoCheck
+	a.fingerprintDraft = a.fingerprintEnabled
 	a.channelInput = a.persistedChannel()
 	a.settingsTab = settingsTabClassroom
 	a.settingsSnapshot = settingsDraft{
@@ -36,6 +40,8 @@ type settingsDraft struct {
 
 // cancelSettings closes the settings modal and reverts unsaved edits.
 func (a *App) cancelSettings() {
+	a.autoCheckDraft = a.autoCheck
+	a.fingerprintDraft = a.fingerprintEnabled
 	snap := a.settingsSnapshot
 	monitorChanged := snap.monitorQual != a.monitorQual || snap.monitorFPS != a.monitorFPS
 	a.collectSaveDir = snap.collectSaveDir
@@ -54,6 +60,7 @@ const (
 	settingsTabClassroom = "课堂"
 	settingsTabNetwork   = "网络"
 	settingsTabMonitor   = "监控"
+	settingsTabUpdates   = "更新"
 	settingsTabAbout     = "关于"
 )
 
@@ -61,7 +68,7 @@ const (
 // teacher binary overrides it with the version stamped at link time.
 var AppVersion = "0.1.0"
 
-var settingsTabs = []string{settingsTabClassroom, settingsTabNetwork, settingsTabMonitor, settingsTabAbout}
+var settingsTabs = []string{settingsTabClassroom, settingsTabNetwork, settingsTabMonitor, settingsTabUpdates, settingsTabAbout}
 
 func (a *App) buildSettingsModal(c *ui.Context, pal theme.Palette) {
 	if a.settingsTab == "" {
@@ -85,15 +92,22 @@ func (a *App) buildSettingsModal(c *ui.Context, pal theme.Palette) {
 			ui.Column(c).Grow(1).FillHeight().Padding(16).Gap(10).Children(func() {
 				switch a.settingsTab {
 				case settingsTabNetwork:
-					a.buildSettingsNetworkPage(c, pal)
+					ui.Scroll(c).Grow(1).FillWidth().Gap(8).ScrollbarAxes(false, true).Scrollbars(true).Children(func() { a.buildSettingsNetworkPage(c, pal) })
 				case settingsTabMonitor:
 					a.buildSettingsMonitorPage(c, pal)
+					ui.Spacer(c)
+				case settingsTabUpdates:
+					ui.Scroll(c).Grow(1).FillWidth().Gap(12).ScrollbarAxes(false, true).Scrollbars(true).Children(func() {
+						ui.Text(c, "软件更新").FontSize(16).Bold()
+						ui.Text(c, "教师端 · 当前版本 "+AppVersion).FontSize(12).TextColor(pal.TextMuted)
+						a.updateChecker.View(c, &a.autoCheckDraft, &a.updateDraft)
+					})
 				case settingsTabAbout:
-					a.buildSettingsAboutPage(c, pal)
+					ui.Scroll(c).Grow(1).FillWidth().Gap(8).ScrollbarAxes(false, true).Scrollbars(true).Children(func() { a.buildSettingsAboutPage(c, pal) })
 				default:
 					a.buildSettingsClassroomPage(c, pal)
+					ui.Spacer(c)
 				}
-				ui.Spacer(c)
 				ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
 					if ui.Button(c, "取消").Clicked() {
 						a.cancelSettings()
@@ -109,6 +123,17 @@ func (a *App) buildSettingsModal(c *ui.Context, pal theme.Palette) {
 
 // applySettings commits the settings drafts and closes the modal.
 func (a *App) applySettings() {
+	prefix, err := a.updateDraft.Prefix()
+	if err != nil {
+		a.settingsTab = settingsTabUpdates
+		return
+	}
+	previousPrefix := a.updatePrefix
+	a.updatePrefix = prefix
+	previousAutoCheck := a.autoCheck
+	a.autoCheck = a.autoCheckDraft
+	previous := a.fingerprintEnabled
+	a.fingerprintEnabled = a.fingerprintDraft
 	a.settingsOpen = false
 	a.syncRuntimeFlags()
 	a.applyArchiveDir(a.collectSaveDir)
@@ -122,7 +147,14 @@ func (a *App) applySettings() {
 		a.pendingChannel = ""
 		a.statusNote = "课堂设置已保存"
 	}
-	a.savePersistedSettings()
+	if err := a.savePersistedSettings(); err != nil {
+		a.autoCheck = previousAutoCheck
+		a.updatePrefix = previousPrefix
+		a.fingerprintEnabled = previous
+		a.statusNote = "设置保存失败：" + err.Error()
+	} else if previous != a.fingerprintEnabled {
+		a.statusNote = "设置已保存，身份指纹验证的修改将在重启教师端后生效"
+	}
 }
 
 func (a *App) buildSettingsClassroomPage(c *ui.Context, pal theme.Palette) {
@@ -183,12 +215,16 @@ func (a *App) buildSettingsMonitorPage(c *ui.Context, pal theme.Palette) {
 
 func (a *App) buildSettingsAboutPage(c *ui.Context, pal theme.Palette) {
 	ui.Text(c, "关于").FontSize(16).Bold()
-	ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 		ui.Image(c, theme.IconMonitor).Size(40, 40)
 		ui.Column(c).Gap(2).Children(func() {
 			ui.Text(c, "矩联电子教室 MatrixClass").FontSize(15).Bold()
 			ui.Text(c, "教师端 · 版本 "+AppVersion).FontSize(12).TextColor(pal.TextMuted)
 		})
+		ui.Spacer(c)
+		if ui.Button(c, "检查更新").FontSize(12).Padding(4, 10).Radius(4).Clicked() {
+			a.settingsTab = settingsTabUpdates
+		}
 	})
 	ui.Divider(c)
 	aboutRow := func(key, val string) {
@@ -197,9 +233,22 @@ func (a *App) buildSettingsAboutPage(c *ui.Context, pal theme.Palette) {
 			ui.Text(c, val).FontSize(12).Grow(1)
 		})
 	}
+	ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
+		ui.Text(c, "开发者：").FontSize(12).TextColor(pal.TextMuted).Width(80)
+		ui.Link(c, "JiuXia2025", "https://github.com/JiuXia2025").FontSize(12)
+		ui.Text(c, "and").FontSize(12)
+		ui.Link(c, "MatrixClassDev", "https://github.com/MatrixClass").FontSize(12)
+	})
 	aboutRow("支持平台", "Windows / Linux (x64, arm64, loong64) / macOS")
-	aboutRow("项目主页", "https://github.com/MatrixClass/MatrixClass")
-	if a.fingerprint != "" {
+	linkRow := func(label, url string) {
+		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
+			ui.Text(c, label).FontSize(12).TextColor(pal.TextMuted).Width(80)
+			ui.Link(c, url, url).FontSize(12).Grow(1)
+		})
+	}
+	linkRow("项目主页", "https://github.com/MatrixClass/MatrixClass")
+	linkRow("使用文档", "https://matrix.nexrin.cc")
+	if a.fingerprintEnabled && a.fingerprint != "" {
 		aboutRow("身份指纹", a.fingerprint)
 	}
 	ui.Text(c, "局域网课堂管理：屏幕广播、屏幕监控、远程控制、文件分发、作业收取、随堂测验、网络影院、远程命令。").FontSize(11).TextColor(pal.TextMuted)
@@ -246,16 +295,18 @@ func (a *App) buildNetworkConfigModal(c *ui.Context, pal theme.Palette) {
 	})
 }
 
-// buildIdentitySection shows the teacher identity fingerprint. Students pin
-// the first teacher they connect to; on a shared LAN the fingerprint can be
-// entered on each student so an impostor console is never trusted.
 func (a *App) buildIdentitySection(c *ui.Context, pal theme.Palette) {
-	ui.Text(c, "教师端身份").FontSize(12).Bold()
+	ui.Checkbox(c, &a.fingerprintDraft, "启用教师端身份指纹验证")
+	ui.Text(c, "保存后重启教师端生效。通信始终加密，学生端已有的绑定仍会校验。").FontSize(11).TextColor(pal.TextMuted)
+	if !a.fingerprintDraft {
+		ui.Text(c, "未绑定的新版学生端不会自动保存指纹，无法识别同频道的冒充者。").FontSize(11).TextColor(pal.TextMuted)
+		return
+	}
+	ui.Text(c, "未绑定的学生端首次连接后会保存指纹。共享网络建议提前核对并填写指纹。").FontSize(11).TextColor(pal.TextMuted)
 	if a.fingerprint == "" {
 		ui.Text(c, "演示模式未启用身份认证。").FontSize(11).TextColor(pal.TextMuted)
 		return
 	}
-	ui.Text(c, "学生端只信任此指纹的教师端，连接全程加密。冒充的教师端无法控制学生机。").FontSize(11).TextColor(pal.TextMuted)
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, a.fingerprint).FontSize(13).Bold().Grow(1)
 		if ui.Button(c, "复制").Clicked() {
@@ -266,5 +317,4 @@ func (a *App) buildIdentitySection(c *ui.Context, pal theme.Palette) {
 			}
 		}
 	})
-	ui.Text(c, "多台教师机共用同一课堂时，把数据目录中的 teacher-identity.key 复制到其他教师机即可。").FontSize(11).TextColor(pal.TextMuted)
 }

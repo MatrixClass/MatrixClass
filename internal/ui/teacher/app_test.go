@@ -625,6 +625,19 @@ func TestTeacherMicVolumeAndSettingsMonitorSliders(t *testing.T) {
 	if !tester.HasText("矩联电子教室 MatrixClass") || !tester.HasText("版本 "+AppVersion) {
 		t.Fatalf("expected about page inside settings modal")
 	}
+	for index, link := range []struct{ label, url string }{
+		{"JiuXia2025", "https://github.com/JiuXia2025"},
+		{"MatrixClassDev", "https://github.com/MatrixClass"},
+		{"https://github.com/MatrixClass/MatrixClass", "https://github.com/MatrixClass/MatrixClass"},
+		{"https://matrix.nexrin.cc", "https://matrix.nexrin.cc"},
+	} {
+		if err := tester.Click(link.label); err != nil {
+			t.Fatal(err)
+		}
+		if urls := tester.OpenedURLs(); len(urls) != index+1 || urls[index] != link.url {
+			t.Fatalf("click %q: got %v, want %s", link.label, urls, link.url)
+		}
+	}
 	if tester.HasText("监控画质") {
 		t.Fatalf("expected monitor page hidden while about tab is active")
 	}
@@ -1160,5 +1173,161 @@ func TestSettingsCancelRevertsAndGroupManagement(t *testing.T) {
 	}
 	if app.selectedGroup != "all" {
 		t.Fatalf("deleting the selected group must fall back to all devices")
+	}
+}
+func TestMonitorScopeSurvivesSettingsAndStops(t *testing.T) {
+	app, tr, _, _ := newTestTeacherApp()
+	defer app.Close()
+	ids := []string{"selected"}
+	app.startTargetedMonitor(ids)
+	ids[0] = "other"
+	app.monitorFPS = 12
+	app.sendMonitorConfig()
+	if !app.MonitoringStudent("selected") || app.MonitoringStudent("other") {
+		t.Fatal("monitor audience changed")
+	}
+	app.ToggleMonitor()
+	if app.MonitoringStudent("selected") {
+		t.Fatal("monitor not stopped")
+	}
+	waitForTeacherFileTasks(t, time.Second, func() bool { return countSent(tr, protocol.MsgMonitorControl) >= 3 })
+	for _, env := range tr.Broadcasts() {
+		if env.Type == protocol.MsgMonitorControl && (len(env.TargetIDs) != 1 || env.TargetIDs[0] != "selected") {
+			t.Fatalf("incorrect recipients: %v", env.TargetIDs)
+		}
+	}
+	app.ToggleMonitor()
+	if !app.MonitoringStudent("other") {
+		t.Fatal("whole class retained old selection")
+	}
+}
+func TestPolicyFeedbackTracksCurrentRequest(t *testing.T) {
+	app, _, _, _ := newTestTeacherApp()
+	defer app.Close()
+	app.blockedSitesInput = "example.com"
+	app.ApplyClassroomPolicy()
+	first, rule := app.PolicyForRegistration("stu-01")
+	if first == "" || len(rule.BlockedDomains) != 1 {
+		t.Fatal("missing policy snapshot")
+	}
+	app.RecordPolicyResult("stu-01", first, core.PolicyResult{Status: "proxy"})
+	if app.policyResultLabel("stu-01") != "代理已加载" {
+		t.Fatal("missing proxy feedback")
+	}
+	app.RevokeClassroomPolicy()
+	second, revoked := app.PolicyForRegistration("stu-01")
+	if second == first || revoked.Mode != "off" {
+		t.Fatal("reconnect must see revocation")
+	}
+	app.RecordPolicyResult("stu-01", first, core.PolicyResult{Status: "ok"})
+	if app.policyResultLabel("stu-01") != "等待回执" {
+		t.Fatal("stale reply accepted")
+	}
+	app.RecordPolicyResult("stu-01", second, core.PolicyResult{Status: "failed"})
+	if app.policyResultLabel("stu-01") != "执行失败" {
+		t.Fatal("failure not displayed")
+	}
+}
+func TestFingerprintSwitchDefaultCancelAndSave(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "teacher.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	opts := Options{Store: db, Fingerprint: "AAAA-BBBB-CCCC-DDDD"}
+	app := New(opts)
+	defer app.Close()
+	if app.fingerprintEnabled {
+		t.Fatal("must default off")
+	}
+	app.openSettings()
+	app.settingsTab = settingsTabNetwork
+	tester := ui.NewTester(app.View, 1280, 820)
+	tester.Frame()
+	if tester.HasText(opts.Fingerprint) {
+		t.Fatal("fingerprint visible while disabled")
+	}
+	if err := tester.Click("启用教师端身份指纹验证"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if !app.fingerprintDraft || !tester.HasText(opts.Fingerprint) {
+		t.Fatal("missing fingerprint after enabling")
+	}
+	app.cancelSettings()
+	app.openSettings()
+	if app.fingerprintDraft {
+		t.Fatal("cancel retained change")
+	}
+	app.fingerprintDraft = true
+	app.applySettings()
+	reopened := New(opts)
+	defer reopened.Close()
+	if !reopened.fingerprintEnabled {
+		t.Fatal("missing saved setting")
+	}
+	reopened.openSettings()
+	reopened.fingerprintDraft = false
+	reopened.applySettings()
+	cfg, ok, err := db.LoadSettings()
+	if err != nil || !ok || cfg.FingerprintEnabled {
+		t.Fatalf("switch off: %+v %v", cfg, err)
+	}
+}
+
+func TestTeacherUpdatePreference(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "teacher.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	app := New(Options{Store: db})
+	defer app.Close()
+	app.openSettings()
+	app.settingsTab = settingsTabAbout
+	tester := ui.NewTester(app.View, 960, 600)
+	tester.Frame()
+	if tester.HasText("更新源") || tester.HasText("启动时自动检查更新") {
+		t.Fatal("about page should only link to update settings")
+	}
+	if err := tester.Click("检查更新"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if app.settingsTab != "更新" || tester.HasText("开发者：") || !tester.HasText("更新源") {
+		t.Fatal("about shortcut did not navigate to updates")
+	}
+	if !app.autoCheckDraft || !tester.HasText("检查更新") || !tester.HasText("GitHub 直连") {
+		t.Fatal("missing update controls")
+	}
+	if err := tester.Click("GitHub 直连"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if err := tester.Click("镜像 · gh-proxy.com"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if err := tester.Click("启动时自动检查更新"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	for _, tab := range []string{"设置-关于", "设置-更新"} {
+		if err := tester.Click(tab); err != nil {
+			t.Fatal(err)
+		}
+		tester.Frame()
+	}
+	if !tester.HasText("镜像 · gh-proxy.com") || app.autoCheckDraft {
+		t.Fatal("switching tabs lost pending preferences")
+	}
+	if err := tester.Click("保存并应用"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	reopened := New(Options{Store: db})
+	defer reopened.Close()
+	if reopened.autoCheck || reopened.updatePrefix != "https://gh-proxy.com/" {
+		t.Fatal("update preferences lost")
 	}
 }

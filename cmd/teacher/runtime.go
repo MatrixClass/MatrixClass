@@ -71,7 +71,15 @@ func NewRuntimeWithStore(channel, teacherID, teacherName, archiveDir string, dbS
 	var trOpts []transport.ManagerOption
 	fingerprint := ""
 	if identity != nil {
-		trOpts = append(trOpts, transport.WithTeacherIdentity(identity))
+		var pin bool
+		if dbStore != nil {
+			settings, _, err := dbStore.LoadSettings()
+			if err != nil {
+				return nil, err
+			}
+			pin = settings.FingerprintEnabled
+		}
+		trOpts = append(trOpts, transport.WithTeacherIdentity(identity), transport.WithFingerprintPinning(pin))
 		fingerprint = identity.Fingerprint()
 	}
 	tr := transport.NewManager(trOpts...)

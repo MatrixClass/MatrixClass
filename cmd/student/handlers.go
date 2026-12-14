@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
+	"net/url"
 	"time"
 
 	"nexlab/internal/core"
@@ -13,8 +15,36 @@ import (
 	"nexlab/internal/ui/student"
 )
 
+func theatreStreamURL(raw, peer string) string {
+	stream, err := url.Parse(raw)
+	if err != nil || stream.Path != "/matrixclass/theatre" || stream.Port() != "39103" || stream.Scheme != "http" {
+		return raw
+	}
+	host, _, err := net.SplitHostPort(peer)
+	if err != nil || host == "" {
+		return raw
+	}
+	stream.Host = net.JoinHostPort(host, stream.Port())
+	return stream.String()
+}
+
+func (rt *Runtime) applyClassroomPolicy(rule core.PolicyRule) core.PolicyResult {
+	if err := rt.Control.ApplyPolicy(rule); err != nil {
+		return core.PolicyResult{Status: "failed"}
+	}
+	if rule.Mode != "off" && (len(rule.BlockedDomains) > 0 || rule.Mode == "whitelist" && len(rule.AllowedDomains) > 0) {
+		if _, err := rt.Control.StartDomainProxy(core.ClassroomProxyAddr); err != nil {
+			return core.PolicyResult{Status: "proxy_unavailable"}
+		}
+		return core.PolicyResult{Status: "proxy"}
+	}
+	return core.PolicyResult{Status: "ok"}
+}
+
 func (rt *Runtime) wireHandlers() {
 	rt.Transport.OnSession(func(sess core.Session) {
+		rt.stopMonitorStream()
+		rt.App.SetMonitoring(false)
 		rt.Files.SetTeacherSession(sess)
 		rt.App.SetStatusNote("已连接频道: " + rt.channel)
 		rt.goLifecycle(func(ctx context.Context) { rt.acceptFileStreams(ctx, sess) })
@@ -75,6 +105,7 @@ func (rt *Runtime) wireHandlers() {
 		case protocol.MsgTheatreControl:
 			var ts core.TheatreState
 			if json.Unmarshal(env.Payload, &ts) == nil {
+				ts.StreamURL = theatreStreamURL(ts.StreamURL, sess.RemoteAddr())
 				rt.App.SetTheatreState(ts)
 			}
 		case protocol.MsgAudioFrame:
@@ -154,8 +185,13 @@ func (rt *Runtime) wireHandlers() {
 			}
 		case protocol.MsgPolicySync:
 			var rule core.PolicyRule
-			if err := json.Unmarshal(env.Payload, &rule); err == nil {
-				_ = rt.Control.ApplyPolicy(rule)
+			result := core.PolicyResult{Status: "failed"}
+			if json.Unmarshal(env.Payload, &rule) == nil && (rule.Mode == "blacklist" || rule.Mode == "whitelist" || rule.Mode == "off") {
+				result = rt.applyClassroomPolicy(rule)
+			}
+			if reply, err := protocol.NewEnvelope(protocol.MsgPolicyResult, rt.studentID, result); err == nil && env.RequestID != "" {
+				reply.RequestID, reply.Channel, reply.Timestamp = env.RequestID, env.Channel, time.Now().UnixMilli()
+				_ = sess.SendEnvelope(reply)
 			}
 		case protocol.MsgExitPasswordReset:
 			rt.App.ResetExitPassword()

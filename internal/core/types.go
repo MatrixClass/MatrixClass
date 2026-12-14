@@ -148,6 +148,12 @@ type RemoteInputEvent struct {
 	VKCode uint16         `json:"vk_code"`
 }
 
+const ClassroomProxyAddr = "127.0.0.1:39104"
+
+type PolicyResult struct {
+	Status string `json:"status"`
+}
+
 type PolicyRule struct {
 	Mode           string   `json:"mode"`
 	BlockedApps    []string `json:"blocked_apps"`

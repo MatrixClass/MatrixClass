@@ -19,6 +19,8 @@ import (
 	"nexlab/internal/ui/student"
 )
 
+var version = "0.1.0"
+
 func main() {
 	demoMode := flag.Bool("demo", false, "run student client with built-in demo data")
 	verifyUninstall := flag.Bool("verify-uninstall", false, "verify the student exit password for uninstall")
@@ -76,6 +78,7 @@ func main() {
 
 	if *demoMode {
 		app = student.New(student.Options{
+			Version:          version,
 			StudentID:        *studentID,
 			StudentNo:        *studentNo,
 			Channel:          *channel,

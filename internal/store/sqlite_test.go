@@ -168,3 +168,35 @@ func TestExamSubmissionMigrationAddsEssayColumn(t *testing.T) {
 		t.Fatalf("legacy row not loadable after migration: %v %v", subs, err)
 	}
 }
+
+func TestFingerprintMigrationPreservesSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveSettings(TeacherSettings{Channel: "12", AuthUsername: "teacher"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.db.Exec("ALTER TABLE teacher_settings DROP COLUMN fingerprint_enabled"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.db.Exec("ALTER TABLE teacher_settings DROP COLUMN disable_update_check"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.db.Exec("ALTER TABLE teacher_settings DROP COLUMN update_prefix"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	settings, ok, err := db.LoadSettings()
+	if err != nil || !ok || settings.FingerprintEnabled || settings.DisableUpdateCheck || settings.Channel != "12" || settings.AuthUsername != "teacher" {
+		t.Fatalf("unexpected migration: %+v %v", settings, err)
+	}
+}

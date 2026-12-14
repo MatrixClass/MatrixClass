@@ -39,11 +39,13 @@ RequestExecutionLevel admin
 !endif
 
 !define MUI_ABORTWARNING
-!if "${APP_ROLE}" == "student"
-!endif
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+!if "${APP_ROLE}" == "teacher"
+  !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXECUTABLE}"
+  !define MUI_FINISHPAGE_RUN_TEXT "启动矩联电子教室教师端"
+!endif
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -82,20 +84,42 @@ FunctionEnd
 
 Section "矩联电子教室 MatrixClass ${APP_LABEL} ${APP_ARCH}"
   SetOutPath "$INSTDIR"
-  DetailPrint "正在关闭正在运行的 ${APP_LABEL}…"
-  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /IM "${APP_EXECUTABLE}"'
-  Pop $0
-  Sleep 800
   SetOverwrite on
   ClearErrors
-  File "${STAGE_DIR}\${APP_EXECUTABLE}"
+  File /oname=${APP_EXECUTABLE}.new "${STAGE_DIR}\${APP_EXECUTABLE}"
   ${If} ${Errors}
-    MessageBox MB_ICONSTOP|MB_OK "无法替换 $INSTDIR\${APP_EXECUTABLE}，请关闭 ${APP_LABEL} 后重新运行安装程序。"
+    MessageBox MB_ICONSTOP|MB_OK "无法解包新版程序，原程序未修改。请检查磁盘空间和目录权限。"
     Abort
   ${EndIf}
   File "${STAGE_DIR}\${APP_ICON}"
   File "${STAGE_DIR}\matrixclass-${APP_ROLE}.png"
   File "${STAGE_DIR}\README.md"
+
+replace_program:
+  IfFileExists "$INSTDIR\${APP_EXECUTABLE}" 0 first_install
+  ClearErrors
+  Delete "$INSTDIR\${APP_EXECUTABLE}.previous"
+  IfErrors replace_failed
+  System::Call 'kernel32::ReplaceFileW(w "$INSTDIR\${APP_EXECUTABLE}", w "$INSTDIR\${APP_EXECUTABLE}.new", w "$INSTDIR\${APP_EXECUTABLE}.previous", i 0, p 0, p 0)i.r0'
+  StrCmp $0 0 restore_program program_ready
+restore_program:
+  IfFileExists "$INSTDIR\${APP_EXECUTABLE}" replace_failed
+  IfFileExists "$INSTDIR\${APP_EXECUTABLE}.previous" 0 replace_failed
+  ClearErrors
+  Rename "$INSTDIR\${APP_EXECUTABLE}.previous" "$INSTDIR\${APP_EXECUTABLE}"
+  IfErrors recovery_failed replace_failed
+first_install:
+  ClearErrors
+  Rename "$INSTDIR\${APP_EXECUTABLE}.new" "$INSTDIR\${APP_EXECUTABLE}"
+  IfErrors replace_failed program_ready
+replace_failed:
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "无法替换程序。请保存工作并退出${APP_LABEL}后重试，或取消安装。" /SD IDCANCEL IDRETRY replace_program
+  Delete "$INSTDIR\${APP_EXECUTABLE}.new"
+  Abort
+recovery_failed:
+  MessageBox MB_ICONSTOP|MB_OK "无法恢复原程序，请保留 $INSTDIR\${APP_EXECUTABLE}.previous 并联系管理员。" /SD IDOK
+  Abort
+program_ready:
 
   WriteRegStr HKLM "Software\${APP_REGKEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_REGKEY}" "DisplayName" "矩联电子教室 MatrixClass ${APP_LABEL}"

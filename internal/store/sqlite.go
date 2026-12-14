@@ -16,23 +16,26 @@ import (
 
 // TeacherSettings holds persisted Teacher Console preferences and classroom policy.
 type TeacherSettings struct {
-	Channel          string
-	AuthUsername     string
-	AuthPasswordHash string
-	UseMulticast     bool
-	Dark             bool
-	CollectSaveDir   string
-	MonitorFPS       float64
-	MonitorQual      float64
-	SpeakerVolume    float64
-	MicVolume        float64
-	SpeakerMuted     bool
-	MicMuted         bool
-	PolicyMode       string
-	BlockedApps      string
-	AllowedApps      string
-	BlockedSites     string
-	LockMessage      string
+	Channel            string
+	AuthUsername       string
+	AuthPasswordHash   string
+	UseMulticast       bool
+	FingerprintEnabled bool
+	DisableUpdateCheck bool
+	UpdatePrefix       string
+	Dark               bool
+	CollectSaveDir     string
+	MonitorFPS         float64
+	MonitorQual        float64
+	SpeakerVolume      float64
+	MicVolume          float64
+	SpeakerMuted       bool
+	MicMuted           bool
+	PolicyMode         string
+	BlockedApps        string
+	AllowedApps        string
+	BlockedSites       string
+	LockMessage        string
 }
 
 // Store provides SQLite-backed persistence for the Teacher Console.
@@ -85,6 +88,9 @@ CREATE TABLE IF NOT EXISTS teacher_settings (
 	auth_username TEXT NOT NULL DEFAULT 'admin',
 	auth_password_hash TEXT NOT NULL DEFAULT '',
 	use_multicast INTEGER NOT NULL DEFAULT 1,
+	fingerprint_enabled INTEGER NOT NULL DEFAULT 0,
+	disable_update_check INTEGER NOT NULL DEFAULT 0,
+	update_prefix TEXT NOT NULL DEFAULT '',
 	dark INTEGER NOT NULL DEFAULT 0,
 	collect_save_dir TEXT NOT NULL DEFAULT '',
 	monitor_fps REAL NOT NULL DEFAULT 15,
@@ -154,6 +160,21 @@ CREATE TABLE IF NOT EXISTS exam_submissions (
 	_, _ = s.db.Exec(`ALTER TABLE teacher_settings ADD COLUMN auth_username TEXT NOT NULL DEFAULT 'admin'`)
 	_, _ = s.db.Exec(`ALTER TABLE students ADD COLUMN class_name TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE teacher_settings ADD COLUMN auth_password_hash TEXT NOT NULL DEFAULT ''`)
+	for column, definition := range map[string]string{
+		"fingerprint_enabled":  "INTEGER NOT NULL DEFAULT 0",
+		"disable_update_check": "INTEGER NOT NULL DEFAULT 0",
+		"update_prefix":        "TEXT NOT NULL DEFAULT ''",
+	} {
+		var exists int
+		if err := s.db.QueryRow(`SELECT count(*) FROM pragma_table_info('teacher_settings') WHERE name=?`, column).Scan(&exists); err != nil {
+			return err
+		}
+		if exists == 0 {
+			if _, err := s.db.Exec(`ALTER TABLE teacher_settings ADD COLUMN ` + column + ` ` + definition); err != nil {
+				return err
+			}
+		}
+	}
 	// Manual (essay) grading results, persisted alongside the submission row.
 	_, _ = s.db.Exec(`ALTER TABLE exam_submissions ADD COLUMN essay_scores_json TEXT NOT NULL DEFAULT '{}'`)
 	return nil
@@ -172,12 +193,12 @@ func (s *Store) LoadSettings() (TeacherSettings, bool, error) {
 	var out TeacherSettings
 	var useMcast, dark, spkMuted, micMuted int
 	row := s.db.QueryRow(`SELECT channel, auth_username, auth_password_hash, use_multicast, dark, collect_save_dir, monitor_fps, monitor_qual,
-		speaker_volume, mic_volume, speaker_muted, mic_muted, policy_mode, blocked_apps, allowed_apps, blocked_sites, lock_message
+		speaker_volume, mic_volume, speaker_muted, mic_muted, policy_mode, blocked_apps, allowed_apps, blocked_sites, lock_message, fingerprint_enabled, disable_update_check, update_prefix
 		FROM teacher_settings WHERE id = 1`)
 	err := row.Scan(
 		&out.Channel, &out.AuthUsername, &out.AuthPasswordHash, &useMcast, &dark, &out.CollectSaveDir, &out.MonitorFPS, &out.MonitorQual,
 		&out.SpeakerVolume, &out.MicVolume, &spkMuted, &micMuted,
-		&out.PolicyMode, &out.BlockedApps, &out.AllowedApps, &out.BlockedSites, &out.LockMessage,
+		&out.PolicyMode, &out.BlockedApps, &out.AllowedApps, &out.BlockedSites, &out.LockMessage, &out.FingerprintEnabled, &out.DisableUpdateCheck, &out.UpdatePrefix,
 	)
 	if err == sql.ErrNoRows {
 		return out, false, nil
@@ -201,13 +222,16 @@ func (s *Store) SaveSettings(cfg TeacherSettings) error {
 	_, err := s.db.Exec(`INSERT INTO teacher_settings (
 		id, channel, auth_username, auth_password_hash, use_multicast, dark, collect_save_dir, monitor_fps, monitor_qual,
 		speaker_volume, mic_volume, speaker_muted, mic_muted,
-		policy_mode, blocked_apps, allowed_apps, blocked_sites, lock_message, updated_at
-	) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		policy_mode, blocked_apps, allowed_apps, blocked_sites, lock_message, fingerprint_enabled, disable_update_check, update_prefix, updated_at
+	) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(id) DO UPDATE SET
 		channel=excluded.channel,
 		auth_username=excluded.auth_username,
 		auth_password_hash=excluded.auth_password_hash,
 		use_multicast=excluded.use_multicast,
+		fingerprint_enabled=excluded.fingerprint_enabled,
+		disable_update_check=excluded.disable_update_check,
+		update_prefix=excluded.update_prefix,
 		dark=excluded.dark,
 		collect_save_dir=excluded.collect_save_dir,
 		monitor_fps=excluded.monitor_fps,
@@ -225,8 +249,8 @@ func (s *Store) SaveSettings(cfg TeacherSettings) error {
 		cfg.Channel, cfg.AuthUsername, cfg.AuthPasswordHash, boolToInt(cfg.UseMulticast), boolToInt(cfg.Dark), cfg.CollectSaveDir,
 		cfg.MonitorFPS, cfg.MonitorQual, cfg.SpeakerVolume, cfg.MicVolume,
 		boolToInt(cfg.SpeakerMuted), boolToInt(cfg.MicMuted),
-		cfg.PolicyMode, cfg.BlockedApps, cfg.AllowedApps, cfg.BlockedSites, cfg.LockMessage,
-		time.Now().UnixMilli(),
+		cfg.PolicyMode, cfg.BlockedApps, cfg.AllowedApps, cfg.BlockedSites, cfg.LockMessage, boolToInt(cfg.FingerprintEnabled),
+		boolToInt(cfg.DisableUpdateCheck), cfg.UpdatePrefix, time.Now().UnixMilli(),
 	)
 	return err
 }

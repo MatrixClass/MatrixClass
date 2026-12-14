@@ -1,6 +1,7 @@
 package student
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 
 	"nexlab/internal/transport"
 	"nexlab/internal/ui/theme"
+	"nexlab/internal/updates"
 )
 
 func (a *App) loadNetworkConfig() {
@@ -319,7 +321,7 @@ func (a *App) ExitPasswordView(c *ui.Context) {
 			ui.TextInput(c, &a.exitPasswordInput).Password().Placeholder("设置退出密码").FillWidth()
 			ui.TextInput(c, &a.exitPasswordConfirm).Password().Placeholder("再次输入退出密码").FillWidth()
 			if a.trust != nil {
-				ui.TextInput(c, &a.trustInput).Placeholder("教师端指纹（可选，留空则信任首次连接的教师端）").FillWidth()
+				ui.TextInput(c, &a.trustInput).Placeholder("教师端指纹（可选，留空时按教师端设置决定是否绑定）").FillWidth()
 			}
 			if ui.PrimaryButton(c, "保存并连接").Clicked() {
 				if strings.TrimSpace(a.exitPasswordInput) == "" || a.exitPasswordInput != a.exitPasswordConfirm {
@@ -384,8 +386,37 @@ func (a *App) ExitPasswordView(c *ui.Context) {
 	})
 }
 
+func (a *App) loadUpdateSource() {
+	if a.exitPasswordPath != "" {
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(a.exitPasswordPath), "student-update-source"))
+		if err == nil {
+			a.updatePrefix = strings.TrimSpace(string(data))
+		}
+	}
+	a.updateDraft = updates.NewSource(a.updatePrefix)
+}
+
+func (a *App) saveUpdateSource() error {
+	prefix, err := a.updateDraft.Prefix()
+	if err != nil || prefix == a.updatePrefix {
+		return err
+	}
+	if a.exitPasswordPath != "" {
+		dir := filepath.Dir(a.exitPasswordPath)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "student-update-source"), []byte(prefix), 0600); err != nil {
+			return err
+		}
+	}
+	a.updatePrefix = prefix
+	return nil
+}
+
 func (a *App) showSettingsWindow() {
 	a.mu.Lock()
+	a.updateDraft = updates.NewSource(a.updatePrefix)
 	mainWin := a.win
 	a.channelInput = a.channel
 	a.networkMode = networkModeLabel(a.networkConfig.Mode)
@@ -396,12 +427,17 @@ func (a *App) showSettingsWindow() {
 	if a.trust != nil {
 		a.trustInput = a.trust.Pinned()
 	}
+	a.initialTrustInput = a.trustInput
 	w := a.settingsWin
 	a.mu.Unlock()
 	if mainWin == nil {
 		return
 	}
 	mainWin.Update(func() {
+		if w != nil && w.IsVisible() {
+			w.Focus()
+			return
+		}
 		if w == nil {
 			w = mygo.NewWindow(mygo.WindowOptions{Title: "学生端参数设置", Width: 480, Height: 540, MinWidth: 420, MinHeight: 480, AlwaysOnTop: true, Frameless: false, Content: ui.View(a.SettingsView)})
 			w.OnClosed(func() {
@@ -414,6 +450,19 @@ func (a *App) showSettingsWindow() {
 			a.mu.Lock()
 			a.settingsWin = w
 			a.mu.Unlock()
+		}
+		if ctx, ok := a.lifecycleContext(); ok {
+			session, cancel := context.WithCancel(ctx)
+			var offHide, offClose func()
+			stop := func() {
+				cancel()
+				offHide()
+				offClose()
+			}
+			offHide = w.OnHide(stop)
+			offClose = w.OnClosed(stop)
+			a.updateChecker = &updates.Checker{}
+			a.updateChecker.Attach(session, w, "student", a.updateVersion, a.updatePrefix, false, w.Invalidate)
 		}
 		w.SetAlwaysOnTop(true)
 		w.Show()
@@ -428,34 +477,48 @@ func (a *App) SettingsView(c *ui.Context) {
 	a.mu.Unlock()
 	ui.Column(c).Fill().Padding(20).Gap(12).Background(theme.GetPalette(false).Canvas).Children(func() {
 		ui.Text(c, "学生端参数设置").FontSize(17).Bold()
-		ui.Text(c, "修改频道后将按新频道重新连接。").FontSize(12).TextColor(theme.GetPalette(false).TextMuted)
-		ui.TextInput(c, &a.channelInput).Placeholder("频道 ID（仅数字）").FillWidth().AutoFocus()
-		ui.Text(c, "网络连接模式").FontSize(12).Bold()
-		if ui.Select(c, &a.networkMode, networkModeOptions()).Changed() {
-			a.Invalidate()
-		}
-		if networkModeValue(a.networkMode) == transport.NetworkModeSingle {
-			ui.Text(c, "手动选择监听网卡").FontSize(12).TextColor(theme.GetPalette(false).TextMuted)
-			ui.Select(c, &a.networkInterface, localInterfaceOptions())
-		} else {
-			ui.Checkbox(c, &a.ignoreVirtual, "忽略虚拟机网卡")
-			ui.Checkbox(c, &a.ignoreVPN, "忽略 VPN 虚拟网卡")
-		}
-		if a.trust != nil {
-			ui.Text(c, "信任的教师端指纹").FontSize(12).Bold()
-			ui.TextInput(c, &a.trustInput).Placeholder("留空则信任下一次连接的教师端").FillWidth()
-			ui.Text(c, "只接受此指纹的教师端控制本机。更换教师机密钥后需在此清空或更新。").FontSize(11).TextColor(theme.GetPalette(false).TextMuted)
-		}
-		ui.Spacer(c)
+		ui.Scroll(c).Grow(1).FillWidth().Gap(10).ScrollbarAxes(false, true).Scrollbars(true).Children(func() {
+			ui.Text(c, "修改频道后将按新频道重新连接。").FontSize(12).TextColor(theme.GetPalette(false).TextMuted)
+			ui.TextInput(c, &a.channelInput).Placeholder("频道 ID（仅数字）").FillWidth().AutoFocus()
+			ui.Text(c, "网络连接模式").FontSize(12).Bold()
+			if ui.Select(c, &a.networkMode, networkModeOptions()).Changed() {
+				a.Invalidate()
+			}
+			if networkModeValue(a.networkMode) == transport.NetworkModeSingle {
+				ui.Text(c, "手动选择监听网卡").FontSize(12).TextColor(theme.GetPalette(false).TextMuted)
+				ui.Select(c, &a.networkInterface, localInterfaceOptions())
+			} else {
+				ui.Checkbox(c, &a.ignoreVirtual, "忽略虚拟机网卡")
+				ui.Checkbox(c, &a.ignoreVPN, "忽略 VPN 虚拟网卡")
+			}
+			if a.trust != nil {
+				ui.Text(c, "信任的教师端指纹").FontSize(12).Bold()
+				ui.TextInput(c, &a.trustInput).Placeholder("留空则信任下一次连接的教师端").FillWidth()
+				ui.Text(c, "只接受此指纹的教师端控制本机。更换教师机密钥后需在此清空或更新。").FontSize(11).TextColor(theme.GetPalette(false).TextMuted)
+			}
+			ui.Text(c, "学生端 · 版本 "+a.updateVersion).FontSize(12).Bold()
+			a.updateChecker.View(c, nil, &a.updateDraft)
+		})
+		cfg := transport.NetworkConfig{Mode: networkModeValue(a.networkMode), InterfaceName: a.networkInterface, IgnoreVirtual: a.ignoreVirtual, IgnoreVPN: a.ignoreVPN}
+		reconnect := strings.TrimSpace(a.channelInput) != a.channel || cfg != a.networkConfig || strings.TrimSpace(a.trustInput) != a.initialTrustInput
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
 			if ui.Button(c, "取消").Clicked() {
 				if a.settingsWin != nil {
 					a.settingsWin.Hide()
 				}
 			}
-			if ui.PrimaryButton(c, "保存并重连").Clicked() {
-				cfg := transport.NetworkConfig{Mode: networkModeValue(a.networkMode), InterfaceName: a.networkInterface, IgnoreVirtual: a.ignoreVirtual, IgnoreVPN: a.ignoreVPN}
-				if err := a.saveTrustedFingerprint(a.trustInput); err != nil {
+			label := "保存"
+			if reconnect {
+				label = "保存并重连"
+			}
+			if ui.PrimaryButton(c, label).Clicked() {
+				if err := a.saveUpdateSource(); err != nil {
+					a.settingsError = err.Error()
+				} else if !reconnect {
+					if a.settingsWin != nil {
+						a.settingsWin.Hide()
+					}
+				} else if err := a.saveTrustedFingerprint(a.trustInput); err != nil {
 					a.settingsError = err.Error()
 				} else if err := a.saveChannel(a.channelInput); err != nil {
 					a.settingsError = err.Error()

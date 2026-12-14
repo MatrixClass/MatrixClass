@@ -150,10 +150,38 @@ func (a *App) applyMonitorState() {
 	a.sendMonitorConfig()
 }
 
+func (a *App) MonitoringStudent(id string) bool {
+	targets := a.monitorAudience.Load()
+	return targets != nil && (len(*targets) == 0 || slices.Contains(*targets, id))
+}
+
+func (a *App) startTargetedMonitor(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	if a.monitoring {
+		a.monitoring = false
+		a.sendMonitorConfig()
+	}
+	targets := slices.Clone(ids)
+	a.monitorAudience.Store(&targets)
+	a.monitoring = true
+	a.applyMonitorState()
+	a.statusNote = fmt.Sprintf("正在监控 %d 台学生屏幕", len(ids))
+}
+
 func (a *App) sendMonitorConfig() {
-	// Publish the snapshot read by runtime goroutines before notifying students.
-	a.monitoringFlag.Store(a.monitoring)
+	var targets []string
+	if current := a.monitorAudience.Load(); current != nil {
+		targets = *current
+	}
+	if a.monitoring {
+		a.monitorAudience.Store(&targets)
+	} else {
+		a.monitorAudience.Store(nil)
+	}
 	a.monitorFPSValue.Store(int64(a.monitorFPS))
+	a.qualValue.Store(int64(a.monitorQual))
 	fps := int(a.monitorFPS)
 	if !a.monitoring {
 		fps = 0
@@ -164,12 +192,13 @@ func (a *App) sendMonitorConfig() {
 	}{
 		Active: a.monitoring,
 		MonitorConfig: core.MonitorConfig{
-			FPS:     fps,
-			Quality: int(a.monitorQual),
-			Width:   320,
-			Height:  180,
+			TargetIDs: targets,
+			FPS:       fps,
+			Quality:   int(a.monitorQual),
+			Width:     320,
+			Height:    180,
 		},
-	}, nil)
+	}, targets)
 }
 
 func (a *App) ToggleScreenLock() {
@@ -316,8 +345,8 @@ func (a *App) ApplyClassroomPolicy() {
 	// The policy targets student machines only; opts.Control is the teacher's
 	// own machine and must not be locked or have processes killed.
 	a.savePersistedSettings()
-	a.sendControlEnvelope(protocol.MsgPolicySync, rule, nil)
-	a.statusNote = "管控策略已同步至学生端 (" + a.policyMode + ")"
+	a.publishPolicy(rule)
+	a.statusNote = "已请求下发策略，逐台结果见管控策略"
 }
 
 func (a *App) RevokeClassroomPolicy() {
@@ -328,8 +357,8 @@ func (a *App) RevokeClassroomPolicy() {
 		LockMessage: a.lockMessage,
 	}
 	a.savePersistedSettings()
-	a.sendControlEnvelope(protocol.MsgPolicySync, rule, nil)
-	a.statusNote = "已撤销管控策略，学生端限制已解除"
+	a.publishPolicy(rule)
+	a.statusNote = "已请求撤销策略，逐台结果见管控策略"
 }
 
 func (a *App) ExecutePower(action core.PowerAction) {

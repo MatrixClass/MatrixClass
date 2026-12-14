@@ -645,7 +645,7 @@ func (m *Manager) writeMulticastPacket(conn *net.UDPConn, target *net.UDPAddr, p
 func (m *Manager) multicastSenders() []*net.UDPConn {
 	m.mcastSendersMu.Lock()
 	defer m.mcastSendersMu.Unlock()
-	if m.mcastSenders != nil && time.Since(m.mcastSendersAt) < mcastSenderRefresh {
+	if !m.mcastSendersAt.IsZero() && time.Since(m.mcastSendersAt) < mcastSenderRefresh {
 		return m.mcastSenders
 	}
 	ifaces, err := interfaceEnumerator()

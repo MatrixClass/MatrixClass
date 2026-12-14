@@ -21,6 +21,11 @@ Thumbs.db
 *.log
 *.db
 *.mp4
+mygo-update.key
+mygo-update.pub
+update-keys/
+.env
+.env.local
 
 /build/darwin-stage-*
 /build/platform-check-*

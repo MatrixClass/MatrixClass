@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -100,7 +101,6 @@ func NewRuntimeWithTrust(channel, studentID, studentNo, teacherAddr, recvDir str
 	}
 	ctrl := control.NewManager(control.ManagerOptions{
 		EnforceOnApply: true,
-		ProxyAddr:      "127.0.0.1:0",
 		// Auto-unlock if the teacher disappears (crash / network loss) so a
 		// student machine is never left locked with no way out.
 		Lock: control.LockOptions{
@@ -284,6 +284,9 @@ func (rt *Runtime) Start(ctx context.Context) error {
 	}
 	if _, err := rt.Control.Start(startCtx); err != nil {
 		return err
+	}
+	if _, err := rt.Control.StartDomainProxy(core.ClassroomProxyAddr); err != nil {
+		log.Printf("课堂网站代理未启动: %v", err)
 	}
 	if err := rt.Transport.StartStudent(startCtx, channel); err != nil {
 		return err

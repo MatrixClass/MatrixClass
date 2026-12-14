@@ -14,6 +14,7 @@ import (
 	"nexlab/internal/core"
 	"nexlab/internal/transport"
 	"nexlab/internal/ui/theme"
+	"nexlab/internal/updates"
 )
 
 type Services struct {
@@ -26,6 +27,7 @@ type Services struct {
 }
 
 type Options struct {
+	Version                 string
 	StudentID               string
 	StudentName             string
 	StudentNo               string
@@ -107,6 +109,10 @@ type App struct {
 	fileReceiveWin      *mygo.Window
 	exitPasswordWin     *mygo.Window
 	settingsWin         *mygo.Window
+	updateChecker       *updates.Checker
+	updatePrefix        string
+	updateDraft         updates.Source
+	updateVersion       string
 	exitPasswordPath    string
 	channelPath         string
 	exitPasswordHash    string
@@ -119,6 +125,7 @@ type App struct {
 	settingsError       string
 	trust               *transport.FileTrust
 	trustInput          string
+	initialTrustInput   string
 	networkConfigPath   string
 	networkConfig       transport.NetworkConfig
 	networkInterface    string
@@ -183,6 +190,8 @@ func New(opts Options) *App {
 		channel:           opts.Channel,
 		dark:              opts.Dark,
 		exitPasswordPath:  opts.ExitPasswordPath,
+		updateVersion:     opts.Version,
+		updateChecker:     &updates.Checker{},
 		channelPath:       opts.ChannelPath,
 		onSetupComplete:   opts.OnSetupComplete,
 		networkConfigPath: opts.NetworkConfigPath,
@@ -204,6 +213,7 @@ func New(opts Options) *App {
 		lastWinMode:       -1,
 	}
 	app.loadNetworkConfig()
+	app.loadUpdateSource()
 	app.exitPasswordHash = app.loadExitPasswordHash()
 	app.channelInput = app.channel
 	if configured := app.loadChannel(); configured != "" {

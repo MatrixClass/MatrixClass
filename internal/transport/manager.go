@@ -130,6 +130,10 @@ func WithTeacherIdentity(id *TeacherIdentity) ManagerOption {
 	}
 }
 
+func WithFingerprintPinning(enabled bool) ManagerOption {
+	return func(m *Manager) { m.sessionOnlyIdentity = !enabled }
+}
+
 // WithTeacherTrust makes a student accept only signed beacons and teachers
 // whose identity matches trust, and encrypts the whole session.
 func WithTeacherTrust(trust TeacherTrust) ManagerOption {
@@ -197,6 +201,7 @@ type Manager struct {
 	explicitMcastListen string
 	cipher              *FrameCipher
 	identity            *TeacherIdentity
+	sessionOnlyIdentity bool
 	trust               TeacherTrust
 	mcastKey            []byte
 	mcastCipher         atomic.Pointer[FrameCipher]
@@ -586,7 +591,7 @@ func (m *Manager) acceptLoop() {
 		}
 		// The handshake waits for the peer, so it must not stall Accept.
 		go func(raw net.Conn) {
-			secured, err := ServerHandshake(raw, m.identity)
+			secured, err := serverHandshake(raw, m.identity, !m.sessionOnlyIdentity)
 			if err != nil {
 				log.Printf("transport: rejected %s: %v", raw.RemoteAddr(), err)
 				_ = raw.Close()

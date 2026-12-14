@@ -15,6 +15,10 @@ import (
 )
 
 func runHandshakePair(t *testing.T, id *TeacherIdentity, trust TeacherTrust) (net.Conn, net.Conn, error, error) {
+	return runHandshakeMode(t, id, trust, true, true)
+}
+
+func runHandshakeMode(t *testing.T, id *TeacherIdentity, trust TeacherTrust, pin, supportsMode bool) (net.Conn, net.Conn, error, error) {
 	t.Helper()
 	clientRaw, serverRaw := net.Pipe()
 	type result struct {
@@ -23,18 +27,67 @@ func runHandshakePair(t *testing.T, id *TeacherIdentity, trust TeacherTrust) (ne
 	}
 	serverCh := make(chan result, 1)
 	go func() {
-		c, err := ServerHandshake(serverRaw, id)
+		c, err := serverHandshake(serverRaw, id, pin)
 		if err != nil {
 			_ = serverRaw.Close()
 		}
 		serverCh <- result{c, err}
 	}()
-	client, _, clientErr := ClientHandshake(clientRaw, trust)
+	client, _, clientErr := clientHandshake(clientRaw, trust, supportsMode)
 	if clientErr != nil {
 		_ = clientRaw.Close()
 	}
 	sr := <-serverCh
 	return client, sr.conn, clientErr, sr.err
+}
+
+func TestOptionalFingerprintKeepsEncryptionAndExistingPins(t *testing.T) {
+	first, err := GenerateTeacherIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := GenerateTeacherIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust := NewFileTrust(filepath.Join(t.TempDir(), "trusted.txt"))
+	for _, step := range []struct {
+		teacher     *TeacherIdentity
+		pin, modern bool
+		expected    string
+	}{
+		{first, false, true, ""}, {second, false, true, ""},
+		{first, true, true, first.Fingerprint()}, {first, false, true, first.Fingerprint()},
+	} {
+		client, server, clientErr, serverErr := runHandshakeMode(t, step.teacher, trust, step.pin, step.modern)
+		if clientErr != nil || serverErr != nil {
+			t.Fatalf("%v / %v", clientErr, serverErr)
+		}
+		defer client.Close()
+		defer server.Close()
+		if _, ok := client.(*secureConn); !ok || trust.Pinned() != step.expected {
+			t.Fatalf("mode %v: %T, pin %q", step.pin, client, trust.Pinned())
+		}
+		go func() { _, _ = server.Write([]byte("ok")) }()
+		var buf [2]byte
+		if _, err := io.ReadFull(client, buf[:]); err != nil || string(buf[:]) != "ok" {
+			t.Fatalf("encrypted exchange: %v", err)
+		}
+	}
+	_, server, err, _ := runHandshakeMode(t, second, trust, false, true)
+	if server != nil {
+		server.Close()
+	}
+	if !errors.Is(err, ErrUntrustedTeacher) || trust.Pinned() != first.Fingerprint() {
+		t.Fatal("disabled mode bypassed existing pin")
+	}
+	legacy := NewMemoryTrust("")
+	client, server, err, _ := runHandshakeMode(t, first, legacy, false, false)
+	if err != nil || legacy.Pinned() != first.Fingerprint() {
+		t.Fatal("legacy handshake changed")
+	}
+	client.Close()
+	server.Close()
 }
 
 func TestHandshakeEncryptsAndPinsTeacher(t *testing.T) {

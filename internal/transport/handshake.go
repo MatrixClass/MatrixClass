@@ -35,6 +35,8 @@ const (
 	secureMaxRecord    = 16 * 1024
 	secureRecordHeader = 4
 	handshakeSigLabel  = "MatrixClass/handshake/v1\x00"
+	pinCapability      = "MCpin-v1"
+	sessionOnlyMagic   = "MCS2"
 )
 
 var (
@@ -48,6 +50,10 @@ var (
 // ServerHandshake authenticates the teacher to a connecting student and
 // returns an encrypted connection.
 func ServerHandshake(conn net.Conn, id *TeacherIdentity) (net.Conn, error) {
+	return serverHandshake(conn, id, true)
+}
+
+func serverHandshake(conn net.Conn, id *TeacherIdentity, pin bool) (net.Conn, error) {
 	if id == nil {
 		return nil, fmt.Errorf("%w: missing teacher identity", ErrHandshakeFailed)
 	}
@@ -70,11 +76,15 @@ func ServerHandshake(conn net.Conn, id *TeacherIdentity) (net.Conn, error) {
 		return nil, err
 	}
 	identity := id.PublicKey()
-	transcript := handshakeTranscript(hello, eph.PublicKey().Bytes(), identity)
+	magic := serverHelloMagic
+	if !pin && bytes.HasPrefix(hello[36:], []byte(pinCapability)) {
+		magic = []byte(sessionOnlyMagic)
+	}
+	transcript := handshakeTranscript(hello, eph.PublicKey().Bytes(), identity, magic)
 	sig := id.sign(append([]byte(handshakeSigLabel), transcript...))
 
 	reply := make([]byte, 0, serverHelloSize)
-	reply = append(reply, serverHelloMagic...)
+	reply = append(reply, magic...)
 	reply = append(reply, eph.PublicKey().Bytes()...)
 	reply = append(reply, identity...)
 	reply = append(reply, sig...)
@@ -95,6 +105,10 @@ func ServerHandshake(conn net.Conn, id *TeacherIdentity) (net.Conn, error) {
 // ClientHandshake verifies the teacher identity against trust and returns an
 // encrypted connection plus the teacher public key.
 func ClientHandshake(conn net.Conn, trust TeacherTrust) (net.Conn, ed25519.PublicKey, error) {
+	return clientHandshake(conn, trust, true)
+}
+
+func clientHandshake(conn net.Conn, trust TeacherTrust, supportsMode bool) (net.Conn, ed25519.PublicKey, error) {
 	if trust == nil {
 		trust = NewMemoryTrust("")
 	}
@@ -112,6 +126,9 @@ func ClientHandshake(conn net.Conn, trust TeacherTrust) (net.Conn, ed25519.Publi
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, nil, err
 	}
+	if supportsMode {
+		copy(nonce, pinCapability)
+	}
 	hello = append(hello, nonce...)
 	if _, err := conn.Write(hello); err != nil {
 		return nil, nil, fmt.Errorf("%w: write client hello: %v", ErrHandshakeFailed, err)
@@ -121,18 +138,16 @@ func ClientHandshake(conn net.Conn, trust TeacherTrust) (net.Conn, ed25519.Publi
 	if _, err := io.ReadFull(conn, reply); err != nil {
 		return nil, nil, fmt.Errorf("%w: read server hello: %v", ErrHandshakeFailed, err)
 	}
-	if !bytes.Equal(reply[:4], serverHelloMagic) {
+	sessionOnly := supportsMode && string(reply[:4]) == sessionOnlyMagic
+	if !sessionOnly && !bytes.Equal(reply[:4], serverHelloMagic) {
 		return nil, nil, fmt.Errorf("%w: unexpected server hello", ErrHandshakeFailed)
 	}
 	serverEph := reply[4:36]
 	identity := ed25519.PublicKey(append([]byte(nil), reply[36:36+ed25519.PublicKeySize]...))
 	sig := reply[36+ed25519.PublicKeySize:]
-	transcript := handshakeTranscript(hello, serverEph, identity)
+	transcript := handshakeTranscript(hello, serverEph, identity, reply[:4])
 	if !ed25519.Verify(identity, append([]byte(handshakeSigLabel), transcript...), sig) {
 		return nil, nil, fmt.Errorf("%w: bad teacher signature", ErrHandshakeFailed)
-	}
-	if err := trust.Accept(identity); err != nil {
-		return nil, nil, err
 	}
 	serverPub, err := ecdh.X25519().NewPublicKey(serverEph)
 	if err != nil {
@@ -150,11 +165,22 @@ func ClientHandshake(conn net.Conn, trust TeacherTrust) (net.Conn, ed25519.Publi
 	if err != nil {
 		return nil, nil, err
 	}
+	if verifier, ok := trust.(interface{ verifySession(ed25519.PublicKey) error }); sessionOnly && ok {
+		err = verifier.verifySession(identity)
+	} else {
+		err = trust.Accept(identity)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
 	return sc, identity, nil
 }
 
-func handshakeTranscript(clientHello, serverEph, identity []byte) []byte {
+func handshakeTranscript(clientHello, serverEph, identity, magic []byte) []byte {
 	h := sha256.New()
+	if !bytes.Equal(magic, serverHelloMagic) {
+		h.Write(magic)
+	}
 	h.Write(clientHello)
 	h.Write(serverEph)
 	h.Write(identity)

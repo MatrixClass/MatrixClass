@@ -328,6 +328,8 @@ func (a *App) buildMonitorWallTab(c *ui.Context, pal theme.Palette, students []c
 						ui.Box(c).FillWidth().AspectRatio(16.0 / 9.0).Background(pal.TheatreBg).Radius(2).Clip().Center().Children(func() {
 							if offline {
 								ui.Text(c, "离线").FontSize(13).Bold().TextColor(ui.Hex("#D4D4D4"))
+							} else if !a.MonitoringStudent(st.ID) {
+								ui.Text(c, "未监控").FontSize(13).TextColor(ui.Hex("#D4D4D4"))
 							} else {
 								ui.Image(c, bmp).Fill().Fit(ui.Contain)
 							}
@@ -509,8 +511,14 @@ func (a *App) buildSidePolicy(c *ui.Context, pal theme.Palette) {
 				ui.Text(c, "禁止访问的网址域名").FontSize(11).TextColor(pal.TextMuted)
 				ui.TextInput(c, &a.blockedSitesInput).Placeholder("例如：example.com, video.example.com")
 			}
+			ui.Text(c, "网站规则仅适用于已配置学生机代理 "+core.ClassroomProxyAddr+" 的浏览器（HTTP/HTTPS）。").FontSize(11).TextColor(pal.TextMuted)
 			ui.Text(c, "黑屏锁定提示语").FontSize(11).TextColor(pal.TextMuted)
 			ui.TextInput(c, &a.lockMessage)
+			for _, student := range a.listStudents() {
+				if label := a.policyResultLabel(student.ID); label != "" {
+					ui.Text(c, fmt.Sprintf("%s · %s：%s", student.MachineName, student.ID, label)).FontSize(12)
+				}
+			}
 		})
 		ui.Row(c).Gap(6).FillWidth().Children(func() {
 			if ui.PrimaryButton(c, "下发管控策略").Grow(1).Clicked() {

@@ -53,7 +53,7 @@ go_build() {
   [ "$goarch" = arm ] && goarm=7
   printf '  go build %s/%s %s -> %s\n' "$goos" "$goarch" "$app" "$out"
   (cd "$repo_root" && env GOOS="$goos" GOARCH="$goarch" GOARM="$goarm" CGO_ENABLED=0 \
-    go build -trimpath -tags "$build_tags" -ldflags "-s -w -X main.version=$ver $*" -o "$out" "./cmd/$app")
+    go build -trimpath -tags "$build_tags" -ldflags "-s -w -X main.version=$ver -X nexlab/internal/updates.publicKey=${MATRIXCLASS_UPDATE_PUBLIC_KEY:-} $*" -o "$out" "./cmd/$app")
 }
 
 # host_tool <name>: builds tools/<name> for the host (cached by the Go build

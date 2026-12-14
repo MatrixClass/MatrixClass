@@ -17,6 +17,7 @@ import (
 	"nexlab/internal/remoteexec"
 	"nexlab/internal/store"
 	"nexlab/internal/ui/theme"
+	"nexlab/internal/updates"
 )
 
 // Services bundles the classroom backend interfaces injected into the Teacher Console.
@@ -72,11 +73,18 @@ type App struct {
 	lifecycleStarted bool
 	lifecycleWG      sync.WaitGroup
 
-	opts        Services
-	fingerprint string
-	win         *mygo.Window
-	tray        *mygo.Tray
-	fileDistWin *mygo.Window
+	opts               Services
+	fingerprint        string
+	fingerprintEnabled bool
+	updateChecker      updates.Checker
+	updatePrefix       string
+	updateDraft        updates.Source
+	autoCheck          bool
+	autoCheckDraft     bool
+	fingerprintDraft   bool
+	win                *mygo.Window
+	tray               *mygo.Tray
+	fileDistWin        *mygo.Window
 
 	teacherID   string
 	teacherName string
@@ -188,6 +196,11 @@ type App struct {
 	chatInput         string
 	policyMode        string
 	policyActive      bool
+	policyMu          sync.Mutex
+	policyRequest     string
+	policySequence    uint64
+	policySnapshot    core.PolicyRule
+	policyResults     map[string]string
 	blockedAppsInput  string
 	allowedAppsInput  string
 	blockedSitesInput string
@@ -230,7 +243,7 @@ type App struct {
 	theatreFlag           atomic.Bool
 	mcastFlag             atomic.Bool
 	qualValue             atomic.Int64
-	monitoringFlag        atomic.Bool
+	monitorAudience       atomic.Pointer[[]string]
 	monitorFPSValue       atomic.Int64
 	micGainBits           atomic.Uint32
 	demoIDMu              sync.RWMutex
@@ -264,6 +277,7 @@ func New(opts Options) *App {
 		archiveDir = defaultDownloadsDir()
 	}
 	app := &App{
+		autoCheck:         true,
 		opts:              opts.Services,
 		fingerprint:       opts.Fingerprint,
 		store:             opts.Store,
@@ -408,6 +422,9 @@ func (a *App) loadPersistedState() {
 		}
 		a.authPasswordHash = strings.TrimSpace(cfg.AuthPasswordHash)
 		a.useMulticast = cfg.UseMulticast
+		a.fingerprintEnabled = cfg.FingerprintEnabled
+		a.autoCheck = !cfg.DisableUpdateCheck
+		a.updatePrefix = cfg.UpdatePrefix
 		a.dark = false
 		if strings.TrimSpace(cfg.CollectSaveDir) != "" {
 			a.collectSaveDir = cfg.CollectSaveDir
@@ -481,28 +498,31 @@ func (a *App) loadPersistedState() {
 	}
 }
 
-func (a *App) savePersistedSettings() {
+func (a *App) savePersistedSettings() error {
 	if a.store == nil {
-		return
+		return nil
 	}
-	_ = a.store.SaveSettings(store.TeacherSettings{
-		Channel:          a.persistedChannel(),
-		AuthUsername:     a.authUsername,
-		AuthPasswordHash: a.authPasswordHash,
-		UseMulticast:     a.useMulticast,
-		Dark:             a.dark,
-		CollectSaveDir:   a.collectSaveDir,
-		MonitorFPS:       a.monitorFPS,
-		MonitorQual:      a.monitorQual,
-		SpeakerVolume:    a.volume,
-		MicVolume:        a.micVolume,
-		SpeakerMuted:     a.speakerMuted,
-		MicMuted:         a.micMuted,
-		PolicyMode:       a.policyMode,
-		BlockedApps:      a.blockedAppsInput,
-		AllowedApps:      a.allowedAppsInput,
-		BlockedSites:     a.blockedSitesInput,
-		LockMessage:      a.lockMessage,
+	return a.store.SaveSettings(store.TeacherSettings{
+		Channel:            a.persistedChannel(),
+		AuthUsername:       a.authUsername,
+		AuthPasswordHash:   a.authPasswordHash,
+		UseMulticast:       a.useMulticast,
+		FingerprintEnabled: a.fingerprintEnabled,
+		DisableUpdateCheck: !a.autoCheck,
+		UpdatePrefix:       a.updatePrefix,
+		Dark:               a.dark,
+		CollectSaveDir:     a.collectSaveDir,
+		MonitorFPS:         a.monitorFPS,
+		MonitorQual:        a.monitorQual,
+		SpeakerVolume:      a.volume,
+		MicVolume:          a.micVolume,
+		SpeakerMuted:       a.speakerMuted,
+		MicMuted:           a.micMuted,
+		PolicyMode:         a.policyMode,
+		BlockedApps:        a.blockedAppsInput,
+		AllowedApps:        a.allowedAppsInput,
+		BlockedSites:       a.blockedSitesInput,
+		LockMessage:        a.lockMessage,
 	})
 }
 
@@ -521,7 +541,6 @@ func (a *App) syncRuntimeFlags() {
 	a.theatreFlag.Store(a.theatre.Playing)
 	a.mcastFlag.Store(a.useMulticast)
 	a.qualValue.Store(int64(a.monitorQual))
-	a.monitoringFlag.Store(a.monitoring)
 	a.monitorFPSValue.Store(int64(a.monitorFPS))
 	a.syncMicGain()
 	a.demoIDMu.Lock()
@@ -531,6 +550,9 @@ func (a *App) syncRuntimeFlags() {
 
 // AttachWindow binds the MyGo window and installs the native menu bar.
 func (a *App) AttachWindow(w *mygo.Window) {
+	if ctx, ok := a.lifecycleContext(); ok && w != nil {
+		a.updateChecker.Attach(ctx, w, "teacher", AppVersion, a.updatePrefix, a.autoCheck, a.Invalidate)
+	}
 	a.mu.Lock()
 	a.win = w
 	a.mu.Unlock()
@@ -707,11 +729,7 @@ func (a *App) View(c *ui.Context) {
 		ui.Column(c).Width(520).Height(560).Background(pal.Canvas).Border(1, pal.CardBorder).Radius(6).Padding(16).Gap(10).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "管控策略编排").FontSize(16).Bold()
-				if a.policyActive {
-					ui.Badge(c, "已生效").Background(pal.Selection).TextColor(pal.Accent)
-				} else {
-					ui.Badge(c, "未生效")
-				}
+				ui.Badge(c, a.policySummary()).Background(pal.Selection).TextColor(pal.Accent)
 				ui.Spacer(c)
 				if ui.Button(c, "关闭").Padding(4, 10).Clicked() {
 					a.policyModal = false
@@ -915,7 +933,7 @@ func (a *App) ScreenLockedFor(studentID string) (bool, string) {
 }
 func (a *App) SelectedID() string { return a.selectedID }
 func (a *App) VoiceActive() bool  { return a.voiceFlag.Load() }
-func (a *App) Monitoring() bool   { return a.monitoringFlag.Load() }
+func (a *App) Monitoring() bool   { return a.monitorAudience.Load() != nil }
 func (a *App) RemoteControlID() string {
 	return a.remoteControlID
 }
