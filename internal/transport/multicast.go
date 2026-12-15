@@ -344,6 +344,10 @@ func (m *Manager) processIncomingMulticastPacket(pkt []byte) bool {
 		return false
 	}
 	m.trackMulticastSeqLocked(seq, now)
+	if _, delivered := m.mcastDelivered[seq]; delivered {
+		m.mcastRxMu.Unlock()
+		return false
+	}
 	// Look up again: trackMulticastSeqLocked may reset state on resync.
 	rasm, ok := m.mcastReasm[seq]
 	if !ok {
@@ -361,6 +365,7 @@ func (m *Manager) processIncomingMulticastPacket(pkt []byte) bool {
 		copy(c, payload)
 		rasm.chunks[idx] = c
 		rasm.received++
+		rasm.lastProgress = now
 		if rasm.received == rasm.total {
 			assembled = true
 			totalLen := 0
@@ -406,7 +411,7 @@ func (m *Manager) recordDeliveredLocked(seq uint64) {
 
 func (m *Manager) evictOlderIncompleteLocked(completedSeq uint64, now time.Time) {
 	for oldSeq, rasm := range m.mcastReasm {
-		if oldSeq < completedSeq && (completedSeq-oldSeq >= 2 || now.Sub(rasm.createdAt) > 12*time.Millisecond) {
+		if oldSeq < completedSeq && (completedSeq-oldSeq >= 2 || now.Sub(rasm.lastProgress) > 40*time.Millisecond) {
 			delete(m.mcastReasm, oldSeq)
 			if _, dup := m.mcastDelivered[oldSeq]; !dup {
 				if _, exists := m.nackPending[oldSeq]; !exists {
@@ -467,7 +472,7 @@ func (m *Manager) nackWatchLoop() {
 			now := time.Now()
 			m.mcastRxMu.Lock()
 			for seq, rasm := range m.mcastReasm {
-				if now.Sub(rasm.createdAt) > 25*time.Millisecond {
+				if now.Sub(rasm.lastProgress) > 80*time.Millisecond || now.Sub(rasm.createdAt) > 2*time.Second {
 					delete(m.mcastReasm, seq)
 					m.nackPending[seq] = now.Add(-20 * time.Millisecond)
 				}
@@ -612,7 +617,9 @@ func (m *Manager) writeMulticastPacket(conn *net.UDPConn, target *net.UDPAddr, p
 		out = enc
 	}
 	if m.mcastLimiter != nil && m.ctx != nil {
-		_ = m.mcastLimiter.WaitN(m.ctx, len(out))
+		if err := m.mcastLimiter.WaitN(m.ctx, len(out)); err != nil {
+			return err
+		}
 	}
 	senders := m.multicastSenders()
 	if len(senders) == 0 {

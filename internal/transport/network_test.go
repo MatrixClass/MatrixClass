@@ -9,6 +9,50 @@ import (
 	"nexlab/internal/core"
 )
 
+func TestWakeInterfaceSelection(t *testing.T) {
+	previous, addresses := interfaceEnumerator, interfaceAddressEnumerator
+	defer func() { interfaceEnumerator, interfaceAddressEnumerator = previous, addresses }()
+	interfaceEnumerator = func() ([]net.Interface, error) {
+		var interfaces []net.Interface
+		for index, name := range []string{"VMware", "Wi-Fi", "Ethernet"} {
+			interfaces = append(interfaces, net.Interface{Index: index, Name: name, Flags: net.FlagUp | net.FlagBroadcast, HardwareAddr: net.HardwareAddr{2, 0, 0, 0, 0, byte(index)}})
+		}
+		return interfaces, nil
+	}
+	interfaceAddressEnumerator = func(iface net.Interface) ([]net.Addr, error) {
+		return []net.Addr{&net.IPNet{IP: net.IPv4(192, 168, byte(iface.Index*5), 42), Mask: net.CIDRMask(23, 32)}}, nil
+	}
+	adapters := wakeInterfaces(DefaultNetworkConfig())
+	if len(adapters) != 2 || adapters[1].broadcast.String() != "192.168.11.255" {
+		t.Fatalf("unexpected adapters: %+v", adapters)
+	}
+	if got := WakeMAC("192.168.10.42:50100", "192.168.11.1:39100", DefaultNetworkConfig()); got != "02:00:00:00:00:02" {
+		t.Fatal(got)
+	}
+	if got := WakeMAC("192.168.0.42:50100", "192.168.1.1:39100", DefaultNetworkConfig()); got != "" {
+		t.Fatalf("ignored adapter must not supply wake MAC: %s", got)
+	}
+}
+
+func TestWakeDatagramsLoopback(t *testing.T) {
+	receiver, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer receiver.Close()
+	if err := SendWakePacket(receiver.LocalAddr().String(), []byte("test")); err != nil {
+		t.Fatal(err)
+	}
+	_ = receiver.SetReadDeadline(time.Now().Add(time.Second))
+	for range 3 {
+		var data [16]byte
+		count, _, err := receiver.ReadFromUDP(data[:])
+		if err != nil || string(data[:count]) != "test" {
+			t.Fatalf("invalid UDP packet: %v", err)
+		}
+	}
+}
+
 func TestUsableInterfacesFiltersDownAndLoopback(t *testing.T) {
 	interfaces := []net.Interface{
 		{Name: "lo", Flags: net.FlagUp | net.FlagLoopback | net.FlagMulticast},

@@ -6,9 +6,11 @@ import (
 
 	"nexlab/internal/media"
 	"nexlab/internal/protocol"
+	"nexlab/internal/ui/student"
 )
 
 func (rt *Runtime) broadcastDecodeLoop() {
+	var lastRequest time.Time
 	for {
 		select {
 		case <-rt.lifecycleCtx.Done():
@@ -17,6 +19,10 @@ func (rt *Runtime) broadcastDecodeLoop() {
 			frame, err := rt.Media.DecodeFrame(data)
 			if err == nil && frame != nil {
 				rt.App.UpdateVideoFrame(frame)
+			} else if err != nil && rt.App.Mode() == student.ModeBroadcast && time.Since(lastRequest) >= time.Second {
+				lastRequest = time.Now()
+				env, _ := protocol.NewEnvelope(protocol.MsgBroadcastRefresh, rt.studentID, nil)
+				_ = rt.Transport.BroadcastControl(env, nil)
 			}
 		}
 	}
@@ -189,7 +195,7 @@ func (rt *Runtime) runScreenStream(ctx context.Context, kind string, maxW, maxH,
 				forceKeyFrame = true
 				continue
 			}
-			env.Channel = rt.channel
+			env.Channel = rt.App.Channel()
 			env.Timestamp = time.Now().UnixMilli()
 			if err := rt.Transport.BroadcastControl(env, nil); err != nil {
 				forceKeyFrame = true

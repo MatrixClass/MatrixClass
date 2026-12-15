@@ -15,6 +15,7 @@ const (
 )
 
 type NetworkConfig struct {
+	TeacherIP     string      `json:"teacher_ip,omitempty"`
 	Mode          NetworkMode `json:"mode"`
 	InterfaceName string      `json:"interface_name,omitempty"`
 	IgnoreVirtual bool        `json:"ignore_virtual"`

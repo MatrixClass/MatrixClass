@@ -42,12 +42,13 @@ func (a *App) buildRemoteControlModal(c *ui.Context, pal theme.Palette) {
 
 		stage := ui.Box(c).Grow(1).FillWidth().Background(pal.TheatreBg).Border(1, pal.CardBorder).Radius(2).Center().Focusable().Clip()
 		const stageW, stageH = 856.0, 490.0
+		bounds := stage.Bounds()
 		stage.HandleInput(func(ev ui.InputEvent) bool {
 			nx := float64(ev.X) / stageW
 			ny := float64(ev.Y) / stageH
-			if b := stage.Bounds(); b.W > 0 && b.H > 0 {
-				nx = float64(ev.X) / float64(b.W)
-				ny = float64(ev.Y) / float64(b.H)
+			if bounds.W > 0 && bounds.H > 0 {
+				nx = float64(ev.X) / float64(bounds.W)
+				ny = float64(ev.Y) / float64(bounds.H)
 			}
 			if nx < 0 {
 				nx = 0

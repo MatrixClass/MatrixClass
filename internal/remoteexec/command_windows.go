@@ -10,9 +10,21 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+	"unicode/utf16"
+
+	"golang.org/x/sys/windows"
 )
 
 const createNoWindow = 0x08000000
+
+func decodeLegacyOutput(data []byte) []byte {
+	wide := make([]uint16, len(data))
+	count, err := windows.MultiByteToWideChar(936, 0, &data[0], int32(len(data)), &wide[0], int32(len(wide)))
+	if err != nil {
+		return []byte("�")
+	}
+	return []byte(string(utf16.Decode(wide[:count])))
+}
 
 func executeCommand(ctx context.Context, req CommandRequest, maxOutput int, onOutput func(CommandOutput)) CommandResult {
 	started := time.Now()

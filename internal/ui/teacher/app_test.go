@@ -355,6 +355,33 @@ func TestTeacherRightSidebarAndActions(t *testing.T) {
 	}
 }
 
+func TestBroadcastQualityIndependentOfMonitor(t *testing.T) {
+	app, _, _, _ := newTestTeacherApp()
+	app.qualValue.Store(35)
+	if cfg := app.CurrentBroadcastConfig(); cfg.Quality < 85 || cfg.FPS != 15 {
+		t.Fatalf("unexpected desktop profile: %+v", cfg)
+	}
+}
+
+func TestRemoteControlClickAfterFrameRefresh(t *testing.T) {
+	app, _, classroom, _ := newTestTeacherApp()
+	tester := ui.NewTester(app.View, 1280, 820)
+	tester.Frame()
+	target := classroom.ListStudents()[0].ID
+	app.StartRemoteControl(target)
+	defer app.StopRemoteControl()
+	tester.Frame()
+	for range 3 {
+		app.UpdateRemoteFrame(target, &core.VideoFrame{Width: 320, Height: 180, Data: make([]byte, 320*180*4)})
+		tester.Frame()
+		tester.ClickAt(640, 410)
+		tester.Frame()
+	}
+	if !app.remoteControlOpen {
+		t.Fatal("clicking the video closed the remote control modal")
+	}
+}
+
 func TestTeacherRemoteControlModalAndExamDraftBuilder(t *testing.T) {
 	app, tr, cr, _ := newTestTeacherApp()
 	tester := ui.NewTester(app.View, 1280, 820)
@@ -999,6 +1026,19 @@ func TestTheatrePlaybackRequiresVideo(t *testing.T) {
 	}
 	if app.statusNote == "" {
 		t.Fatalf("expected actionable status note when playback is attempted without a video")
+	}
+}
+
+type failedWakeControl struct{ *demo.Control }
+
+func (failedWakeControl) ExecutePower(core.PowerAction, string) error { return os.ErrPermission }
+
+func TestWakeOfflineDeviceReportsFailure(t *testing.T) {
+	app, tr, _, ctrl := newTestTeacherApp()
+	app.opts.Control = failedWakeControl{ctrl}
+	app.ExecutePowerTargets(core.PowerWake, []string{"stu-07", "missing"})
+	if countSent(tr, protocol.MsgPowerCommand) != 0 || app.statusNote != "唤醒包：已发送 0 台，失败 1 台，缺少 MAC 1 台" {
+		t.Fatalf("offline wake must report actual local sends: %s", app.statusNote)
 	}
 }
 

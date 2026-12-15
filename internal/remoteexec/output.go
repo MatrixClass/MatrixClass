@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -49,8 +50,16 @@ func (w *outputWriter) Write(p []byte) (int, error) {
 		w.pending = w.pending[idx+1:]
 	}
 	if len(w.pending) >= maxPendingLine {
-		w.emitLocked(w.pending)
-		w.pending = nil
+		end := len(w.pending)
+		start := end - 1
+		for start > end-utf8.UTFMax && !utf8.RuneStart(w.pending[start]) {
+			start--
+		}
+		if !utf8.FullRune(w.pending[start:]) {
+			end = start
+		}
+		w.emitLocked(w.pending[:end])
+		w.pending = w.pending[end:]
 	}
 	if len(w.pending) == 0 {
 		w.pending = nil
@@ -72,11 +81,19 @@ func (w *outputWriter) emitLocked(line []byte) {
 	if len(line) == 0 || w.total >= w.max {
 		return
 	}
-	if remaining := w.max - w.total; len(line) > remaining {
-		line = line[:remaining]
+	if !utf8.Valid(line) {
+		line = decodeLegacyOutput(line)
 	}
-	w.total += len(line)
-	if w.onOutput != nil {
+	if remaining := w.max - w.total; len(line) > remaining {
+		for remaining > 0 && !utf8.RuneStart(line[remaining]) {
+			remaining--
+		}
+		line = line[:remaining]
+		w.total = w.max
+	} else {
+		w.total += len(line)
+	}
+	if len(line) > 0 && w.onOutput != nil {
 		w.onOutput(CommandOutput{RequestID: w.requestID, Stream: w.stream, Data: string(line)})
 	}
 }

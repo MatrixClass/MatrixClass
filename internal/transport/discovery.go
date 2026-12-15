@@ -1,10 +1,12 @@
 package transport
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"sync"
 	"time"
@@ -28,6 +30,7 @@ type DiscoveredTeacher struct {
 }
 
 type DiscoveryConfig struct {
+	ProbeAddr     string
 	Port          int
 	BroadcastAddr string
 	Interval      time.Duration
@@ -62,6 +65,7 @@ func usableInterfacesWithConfig(interfaces []net.Interface, network NetworkConfi
 
 func DefaultDiscoveryConfig() DiscoveryConfig {
 	return DiscoveryConfig{
+		ProbeAddr:     "255.255.255.255:39100",
 		Port:          DefaultDiscoveryPort,
 		BroadcastAddr: fmt.Sprintf("255.255.255.255:%d", DefaultDiscoveryPort),
 		Interval:      DefaultDiscoveryInterval,
@@ -172,13 +176,17 @@ func (b *BeaconBroadcaster) loop(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	var lastError time.Time
 	send := func() {
 		b.refreshTargets()
 		b.mu.RLock()
 		targets := append([]*net.UDPAddr(nil), b.targets...)
 		b.mu.RUnlock()
 		for _, target := range targets {
-			_, _ = b.conn.WriteToUDP(payload, target)
+			if _, err := b.conn.WriteToUDP(payload, target); err != nil && ctx.Err() == nil && time.Since(lastError) > 30*time.Second {
+				log.Printf("discovery: broadcast to %s failed: %v", target, err)
+				lastError = time.Now()
+			}
 		}
 	}
 	send()
@@ -223,10 +231,42 @@ func ListenDiscovery(ctx context.Context, listenAddr string, channel string) (Di
 // ListenDiscoveryFiltered is ListenDiscovery with an extra acceptance check,
 // used to skip beacons that are unsigned or signed by an untrusted teacher.
 func ListenDiscoveryFiltered(ctx context.Context, listenAddr string, channel string, accept func(protocol.DiscoveryBeacon) bool) (DiscoveredTeacher, error) {
+	return listenDiscovery(ctx, listenAddr, channel, accept, DiscoveryConfig{}, nil)
+}
+
+const probeLabel = "MatrixClass/discovery/v1\x00"
+
+func discoveryProbe(channel string) []byte {
+	packet := make([]byte, 1024)
+	copy(packet, probeLabel+channel)
+	return packet
+}
+
+func (listener *KCPListener) enableDiscovery(beacon protocol.DiscoveryBeacon) {
+	answer, err := json.Marshal(beacon)
+	probe := discoveryProbe(beacon.Channel)
+	if err != nil || len(answer) > len(probe) || len(beacon.Channel) > 64 {
+		return
+	}
+	listener.discovery.Store(&discoveryReply{probe: probe, answer: answer})
+}
+
+type discoveryReply struct{ probe, answer []byte }
+
+func (reply *discoveryReply) matches(data []byte) bool {
+	return reply != nil && len(data) == len(reply.probe) && bytes.Equal(data, reply.probe)
+}
+
+func listenDiscovery(ctx context.Context, listenAddr string, channel string, accept func(protocol.DiscoveryBeacon) bool, cfg DiscoveryConfig, report func(string)) (DiscoveredTeacher, error) {
 	if listenAddr == "" {
 		listenAddr = fmt.Sprintf(":%d", DefaultDiscoveryPort)
 	}
 	pc, err := net.ListenPacket("udp4", listenAddr)
+	if err != nil && cfg.ProbeAddr != "" {
+		host, _, _ := net.SplitHostPort(listenAddr)
+		log.Printf("discovery: cannot bind %s: %v; using active discovery", listenAddr, err)
+		pc, err = net.ListenPacket("udp4", net.JoinHostPort(host, "0"))
+	}
 	if err != nil {
 		return DiscoveredTeacher{}, err
 	}
@@ -243,7 +283,39 @@ func ListenDiscoveryFiltered(ctx context.Context, listenAddr string, channel str
 	defer close(done)
 
 	buf := make([]byte, 8192)
+	var probePort int
+	if cfg.ProbeAddr != "" {
+		target, err := net.ResolveUDPAddr("udp4", cfg.ProbeAddr)
+		if err != nil {
+			return DiscoveredTeacher{}, err
+		}
+		probePort = target.Port
+	}
+	probe := discoveryProbe(channel)
+	nextProbe := time.Now()
+	nextReport := nextProbe.Add(4 * time.Second)
+	otherChannel := false
 	for {
+		if ctx.Err() != nil {
+			return DiscoveredTeacher{}, ctx.Err()
+		}
+		if probePort > 0 && !time.Now().Before(nextProbe) {
+			for _, target := range collectBroadcastTargetsWithConfig(probePort, cfg.ProbeAddr, cfg.Network) {
+				_, _ = pc.WriteTo(probe, target)
+			}
+			nextProbe = time.Now().Add(3 * time.Second)
+		}
+		if report != nil && !time.Now().Before(nextReport) {
+			if cfg.Network.TeacherIP != "" {
+				report("指定教师机未响应，请核对 IP、频道和 UDP 39100")
+			} else if otherChannel {
+				report("收到其他频道的广播，请核对两端频道 ID")
+			} else {
+				report("未收到教师端响应，请检查网络或在参数设置填写教师机 IP")
+			}
+			otherChannel = false
+			nextReport = time.Now().Add(15 * time.Second)
+		}
 		_ = pc.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
 		n, addr, err := pc.ReadFrom(buf)
 		if err != nil {
@@ -256,6 +328,12 @@ func ListenDiscoveryFiltered(ctx context.Context, listenAddr string, channel str
 			return DiscoveredTeacher{}, err
 		}
 		var beacon protocol.DiscoveryBeacon
+		if cfg.Network.TeacherIP != "" {
+			peer, ok := addr.(*net.UDPAddr)
+			if !ok || peer.IP.String() != cfg.Network.TeacherIP {
+				continue
+			}
+		}
 		if err := json.Unmarshal(buf[:n], &beacon); err != nil {
 			continue
 		}
@@ -263,9 +341,14 @@ func ListenDiscoveryFiltered(ctx context.Context, listenAddr string, channel str
 			continue
 		}
 		if channel != "" && beacon.Channel != channel {
+			otherChannel = true
+			continue
+		}
+		if beacon.KCPPort < 1 || beacon.KCPPort > 65535 {
 			continue
 		}
 		if accept != nil && !accept(beacon) {
+			nextReport = time.Now().Add(15 * time.Second)
 			continue
 		}
 		udpAddr, _ := addr.(*net.UDPAddr)

@@ -51,6 +51,7 @@ type Runtime struct {
 	audioMode string // "", "voice", "loopback"
 
 	forceKeyFrame   atomic.Bool
+	lastRefresh     atomic.Int64
 	startMu         sync.Mutex
 	started         bool
 	lifecycleMu     sync.Mutex
@@ -68,7 +69,7 @@ func NewRuntime(channel, teacherID, teacherName, archiveDir string) (*Runtime, e
 }
 
 func NewRuntimeWithStore(channel, teacherID, teacherName, archiveDir string, dbStore *store.Store, promptChannel bool, onChannel func(string), identity *transport.TeacherIdentity) (*Runtime, error) {
-	var trOpts []transport.ManagerOption
+	trOpts := []transport.ManagerOption{transport.WithMulticastRateLimit(9_000_000)}
 	fingerprint := ""
 	if identity != nil {
 		var pin bool
@@ -87,7 +88,7 @@ func NewRuntimeWithStore(channel, teacherID, teacherName, archiveDir string, dbS
 	if err != nil {
 		return nil, err
 	}
-	ctrl := control.NewManager(control.ManagerOptions{})
+	ctrl := control.NewManager(control.ManagerOptions{Power: control.PowerOptions{UDPSender: transport.SendWakePacket}})
 	cr := classroom.NewService()
 	ex := exam.NewService()
 

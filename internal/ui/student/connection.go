@@ -16,8 +16,11 @@ import (
 func (a *App) SetConnectionState(connected bool, reason string) {
 	a.mu.Lock()
 	a.connected = connected
+	a.connectionReason = reason
 	if connected {
 		a.statusNote = "已连接频道: " + a.channel
+	} else if reason != "" {
+		a.statusNote = reason
 	} else {
 		a.statusNote = "连接已断开，正在重新连接…"
 	}
@@ -36,13 +39,19 @@ func (a *App) SetConnectionState(connected bool, reason string) {
 func (a *App) showConnectionNotice() {
 	a.mu.Lock()
 	mainWin := a.win
-	notice := a.connectionNoticeWin
 	a.mu.Unlock()
 	if mainWin == nil {
 		return
 	}
 	mainWin.Update(func() {
-		const noticeW, noticeH = 380, 150
+		a.mu.Lock()
+		notice := a.connectionNoticeWin
+		stale := a.connected || a.lifecycleClosed
+		a.mu.Unlock()
+		if stale {
+			return
+		}
+		const noticeW, noticeH = 460, 230
 		wa := mygo.Screen.PrimaryDisplay().WorkArea
 		x := wa.X + (wa.Width-noticeW)/2
 		y := wa.Y + (wa.Height-noticeH)/2
@@ -61,12 +70,26 @@ func (a *App) showConnectionNotice() {
 			a.mu.Lock()
 			a.connectionNoticeWin = notice
 			a.mu.Unlock()
+			notice.OnClosed(func() {
+				a.mu.Lock()
+				if a.connectionNoticeWin == notice {
+					a.connectionNoticeWin = nil
+				}
+				a.mu.Unlock()
+			})
 		} else {
 			notice.SetPosition(x, y)
 			notice.SetAlwaysOnTop(true)
 			notice.Invalidate()
 		}
-		notice.ShowInactive()
+		a.mu.Lock()
+		stale = a.connected || a.lifecycleClosed
+		a.mu.Unlock()
+		if stale {
+			notice.Hide()
+		} else {
+			notice.ShowInactive()
+		}
 	})
 }
 
@@ -82,15 +105,27 @@ func (a *App) hideConnectionNotice() {
 func (a *App) ConnectionNoticeView(c *ui.Context) {
 	a.mu.Lock()
 	channel := a.channel
+	reason := a.connectionReason
 	a.mu.Unlock()
 	pal := theme.GetPalette(false)
 	c.SetTheme(theme.Theme(false))
 	ui.Column(c).Fill().Background(pal.Canvas).Padding(18).Gap(10).Children(func() {
-		ui.Text(c, "连接已断开").FontSize(18).Bold().TextColor(pal.Text)
-		ui.Text(c, "正在重新连接教师端，请稍候…").FontSize(13).TextColor(pal.TextMuted)
+		title := "连接已断开"
+		if reason == "正在搜索同频道教师端…" {
+			title = "正在连接"
+		}
+		ui.Text(c, title).FontSize(18).Bold().TextColor(pal.Text)
+		if reason == "" {
+			reason = "正在重新连接教师端，请稍候…"
+		}
+		ui.Text(c, reason).FillWidth().FontSize(13).TextColor(pal.TextMuted)
 		ui.Text(c, "频道 ID: "+channel).FontSize(12).TextColor(pal.TextMuted)
-		ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "学生端会持续尝试连接").FontSize(12).TextColor(pal.Accent)
+			ui.Spacer(c)
+			if ui.Button(c, "参数设置").Clicked() {
+				a.OpenParameterSettings()
+			}
 		})
 	})
 }

@@ -11,6 +11,7 @@ import (
 	"nexlab/internal/core"
 	"nexlab/internal/filetransfer"
 	"nexlab/internal/protocol"
+	"nexlab/internal/transport"
 )
 
 func (rt *Runtime) wireHandlers() {
@@ -39,6 +40,14 @@ func (rt *Runtime) wireHandlers() {
 			return
 		}
 		switch env.Type {
+		case protocol.MsgBroadcastRefresh:
+			if registered && rt.App.BroadcastingTo(senderID) {
+				now := time.Now().UnixMilli()
+				last := rt.lastRefresh.Load()
+				if now-last >= 1000 && rt.lastRefresh.CompareAndSwap(last, now) {
+					rt.forceKeyFrame.Store(true)
+				}
+			}
 		case protocol.MsgPong:
 			var sentTs int64
 			if err := json.Unmarshal(env.Payload, &sentTs); err == nil && sentTs > 0 {
@@ -74,6 +83,7 @@ func (rt *Runtime) wireHandlers() {
 				st.Status = core.StatusOnline
 				st.LastSeen = time.Now()
 				rt.Classroom.UpsertStudent(st)
+				log.Printf("classroom: registered channel=%s peer=%s", rt.channel, sess.RemoteAddr())
 				if rt.Store != nil {
 					_ = rt.Store.UpsertStudent(st)
 				}
@@ -310,7 +320,13 @@ func (rt *Runtime) acceptFileStreams(ctx context.Context, sess core.Session) {
 			return
 		default:
 		}
-		if kind == protocol.StreamFile {
+		if kind == protocol.StreamMedia {
+			if _, registered := rt.studentForSession(sess.ID()); !registered || !rt.goLifecycle(func(context.Context) {
+				transport.ServeTheatreStream(stream, rt.serveTheatreStream)
+			}) {
+				_ = stream.Close()
+			}
+		} else if kind == protocol.StreamFile {
 			rt.goLifecycle(func(taskCtx context.Context) {
 				_ = rt.Files.HandleStreamFrom(taskCtx, sess.ID(), stream)
 				rt.App.Invalidate()

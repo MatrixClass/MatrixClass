@@ -30,6 +30,18 @@ func runForTest(t *testing.T, req CommandRequest) (CommandResult, string) {
 	return result, sb.String()
 }
 
+func TestWindowsChineseOutput(t *testing.T) {
+	if got := collectText(t, 100, "\xd6\xd0\xce\xc4\r\n"); got != "中文\r\n" {
+		t.Errorf("GBK: %q", got)
+	}
+	for _, shell := range []Shell{ShellCMD, ShellPowerShell} {
+		result, out := runForTest(t, CommandRequest{RequestID: "utf8", Shell: shell, Command: "echo 中文测试", TimeoutSec: 10})
+		if result.ExitCode != 0 || !strings.Contains(out, "中文测试") {
+			t.Errorf("%s: %q", shell, out)
+		}
+	}
+}
+
 func TestCmdExePassesQuotesVerbatim(t *testing.T) {
 	result, out := runForTest(t, CommandRequest{RequestID: "q", Shell: ShellCMD, Command: `if "a b"=="a b" echo "quoted ok"`, TimeoutSec: 10})
 	if result.Status != "completed" || result.ExitCode != 0 {

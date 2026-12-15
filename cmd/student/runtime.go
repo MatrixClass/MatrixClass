@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -36,11 +35,16 @@ type Runtime struct {
 	Exam      *exam.Service
 	Remote    *remoteexec.Service
 
-	studentID   string
-	studentNo   string
-	machineName string
-	macAddr     string
-	channel     string
+	studentID      string
+	studentNo      string
+	machineName    string
+	connectMu      sync.Mutex
+	stopConnect    context.CancelFunc
+	startMu        sync.Mutex
+	theatreMu      sync.Mutex
+	theatreSession string
+	theatreURL     string
+	closeTheatre   func()
 
 	streamMu        sync.Mutex
 	monitorStop     context.CancelFunc
@@ -59,7 +63,7 @@ type Runtime struct {
 	lifecycleClosed bool
 	closeOnce       sync.Once
 	closeErr        error
-	started         atomic.Bool
+	started         bool
 }
 
 type monitorStreamConfig struct {
@@ -86,7 +90,6 @@ func NewRuntimeWithTrust(channel, studentID, studentNo, teacherAddr, recvDir str
 	if host == "" {
 		host = "LAB-PC"
 	}
-	mac := localPrimaryMAC()
 	var opts []transport.ManagerOption
 	if teacherAddr != "" {
 		opts = append(opts, transport.WithTeacherAddr(teacherAddr))
@@ -140,6 +143,7 @@ func NewRuntimeWithTrust(channel, studentID, studentNo, teacherAddr, recvDir str
 	})
 
 	app := student.New(student.Options{
+		Version:           version,
 		StudentID:         studentID,
 		StudentNo:         studentNo,
 		MachineName:       host,
@@ -151,23 +155,12 @@ func NewRuntimeWithTrust(channel, studentID, studentNo, teacherAddr, recvDir str
 		OnNetworkConfigComplete: func(cfg transport.NetworkConfig) {
 			tr.SetNetworkConfig(cfg)
 			if runtimeRef != nil {
-				go func() {
-					if err := runtimeRef.Transport.ReconnectStudent(context.Background(), runtimeRef.App.Channel()); err != nil {
-						runtimeRef.App.SetStatusNote("网络参数已保存，重连失败: " + err.Error())
-					}
-				}()
+				runtimeRef.connect()
 			}
 		},
-		OnSetupComplete: func(newChannel string) {
+		OnSetupComplete: func(string) {
 			if runtimeRef != nil {
-				runtimeRef.streamMu.Lock()
-				runtimeRef.channel = newChannel
-				runtimeRef.streamMu.Unlock()
-				go func() {
-					if err := runtimeRef.Start(context.Background()); err != nil {
-						runtimeRef.App.SetStatusNote("连接频道失败: " + err.Error())
-					}
-				}()
+				runtimeRef.connect()
 			}
 		},
 		Services: student.Services{
@@ -181,13 +174,15 @@ func NewRuntimeWithTrust(channel, studentID, studentNo, teacherAddr, recvDir str
 	})
 	appRef = app
 	tr.SetNetworkConfig(app.NetworkConfig())
-	channel = app.Channel()
 	tr.OnConnectionState(func(connected bool, reason string) {
 		if connected {
 			app.SetConnectionState(true, "")
 			return
 		}
 		app.SetConnectionState(false, reason)
+		if runtimeRef != nil {
+			runtimeRef.stopTheatreRelay()
+		}
 	})
 	ctrl.Lock().SetOnStateChange(func(st control.LockState) {
 		// Keep the lock UI in sync when the controller unlocks on its own
@@ -210,8 +205,6 @@ func NewRuntimeWithTrust(channel, studentID, studentNo, teacherAddr, recvDir str
 		studentID:     studentID,
 		studentNo:     studentNo,
 		machineName:   host,
-		macAddr:       mac,
-		channel:       channel,
 		ctx:           context.Background(),
 		bcastDecodeCh: make(chan []byte, 16),
 		remoteTasks:   make(map[string]remoteexec.CommandTask),
@@ -273,26 +266,45 @@ func (rt *Runtime) goLifecycle(task func(context.Context)) bool {
 	return true
 }
 
+func (rt *Runtime) connect() {
+	rt.connectMu.Lock()
+	defer rt.connectMu.Unlock()
+	if rt.stopConnect != nil {
+		rt.stopConnect()
+	}
+	ctx, cancel := context.WithCancel(rt.lifecycleCtx)
+	rt.stopConnect = cancel
+	rt.App.SetConnectionState(false, "正在搜索同频道教师端…")
+	rt.goLifecycle(func(context.Context) {
+		for ctx.Err() == nil {
+			if err := rt.Start(ctx); err == nil || ctx.Err() != nil {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
+		}
+	})
+}
+
 func (rt *Runtime) Start(ctx context.Context) error {
-	rt.streamMu.Lock()
-	rt.ctx = ctx
-	startCtx := ctx
-	channel := rt.channel
-	rt.streamMu.Unlock()
-	if rt.started.Load() {
-		return rt.Transport.ReconnectStudent(startCtx, channel)
+	rt.startMu.Lock()
+	defer rt.startMu.Unlock()
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
-	if _, err := rt.Control.Start(startCtx); err != nil {
-		return err
+	if !rt.started {
+		if _, err := rt.Control.Start(rt.lifecycleCtx); err != nil {
+			return err
+		}
+		if _, err := rt.Control.StartDomainProxy(core.ClassroomProxyAddr); err != nil {
+			log.Printf("课堂网站代理未启动: %v", err)
+		}
+		rt.started = true
 	}
-	if _, err := rt.Control.StartDomainProxy(core.ClassroomProxyAddr); err != nil {
-		log.Printf("课堂网站代理未启动: %v", err)
-	}
-	if err := rt.Transport.StartStudent(startCtx, channel); err != nil {
-		return err
-	}
-	rt.started.Store(true)
-	return nil
+	return rt.Transport.ReconnectStudent(ctx, rt.App.Channel())
 }
 
 func joinRuntimeCloseErrors(errs ...error) error {
@@ -301,7 +313,6 @@ func joinRuntimeCloseErrors(errs ...error) error {
 
 func (rt *Runtime) Close() error {
 	rt.closeOnce.Do(func() {
-		rt.started.Store(false)
 		rt.lifecycleMu.Lock()
 		rt.lifecycleClosed = true
 		rt.lifecycleMu.Unlock()
@@ -324,6 +335,7 @@ func (rt *Runtime) Close() error {
 			closeErrs = append(closeErrs, rt.Transport.Close())
 		}
 		rt.lifecycleWG.Wait()
+		rt.stopTheatreRelay()
 
 		if rt.Media != nil {
 			closeErrs = append(closeErrs, rt.Media.Close())

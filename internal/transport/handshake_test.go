@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,6 +40,64 @@ func runHandshakeMode(t *testing.T, id *TeacherIdentity, trust TeacherTrust, pin
 	}
 	sr := <-serverCh
 	return client, sr.conn, clientErr, sr.err
+}
+
+func TestSilentTeacherHandshakeTimeout(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real handshake timeout")
+	}
+	listener, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	manager := NewManager(WithTeacherAddr(listener.LocalAddr().String()), WithTeacherTrust(NewMemoryTrust("")))
+	defer manager.Close()
+	var reason string
+	manager.OnConnectionState(func(_ bool, message string) { reason = message })
+	ctx, cancel := context.WithTimeout(t.Context(), handshakeTimeout+2*time.Second)
+	defer cancel()
+	err = manager.StartStudent(ctx, "1")
+	var failure *handshakeFailure
+	if !errors.As(err, &failure) || failure.stats.TxPackets == 0 || failure.stats.RxPackets != 0 || !strings.Contains(reason, "未收到 UDP 回复") || !strings.Contains(reason, listener.LocalAddr().String()) {
+		t.Fatalf("unexpected timeout: %v %s", err, reason)
+	}
+}
+
+func TestHandshakeFailureDiagnostics(t *testing.T) {
+	for _, test := range []struct {
+		label    string
+		reply    []byte
+		expected string
+	}{
+		{"closed", nil, "连接中断"},
+		{"protocol", make([]byte, serverHelloSize), "协议"},
+		{"signature", append([]byte("MCS1"), make([]byte, serverHelloSize-4)...), "签名"},
+	} {
+		t.Run(test.label, func(t *testing.T) {
+			client, server := net.Pipe()
+			defer client.Close()
+			go func() {
+				defer server.Close()
+				_, _ = io.ReadFull(server, make([]byte, clientHelloSize))
+				if test.reply != nil {
+					_, _ = server.Write(test.reply)
+				}
+			}()
+			_, _, err := ClientHandshake(client, NewMemoryTrust(""))
+			if !errors.Is(err, ErrHandshakeFailed) {
+				t.Fatalf("expected handshake failure, got %v", err)
+			}
+			manager := NewManager()
+			manager.role = core.RoleStudent
+			var reason string
+			manager.OnConnectionState(func(_ bool, message string) { reason = message })
+			manager.reportConnectError(err)
+			if !strings.Contains(reason, test.expected) {
+				t.Fatalf("expected %s in %q", test.expected, reason)
+			}
+		})
+	}
 }
 
 func TestOptionalFingerprintKeepsEncryptionAndExistingPins(t *testing.T) {
@@ -156,7 +215,7 @@ func TestBeaconSignatureAndFilter(t *testing.T) {
 	if _, err := VerifyBeacon(forged); err == nil {
 		t.Fatal("modified beacon must fail verification")
 	}
-	filter := trustedBeaconFilter(NewMemoryTrust(id.Fingerprint()))
+	filter := trustedBeaconFilter(NewMemoryTrust(id.Fingerprint()), nil)
 	if !filter(signed) {
 		t.Fatal("trusted beacon rejected")
 	}

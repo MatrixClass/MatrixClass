@@ -2,6 +2,7 @@ package student
 
 import (
 	"image"
+	"log"
 	"math"
 	"path/filepath"
 	"strings"
@@ -112,8 +113,6 @@ func (a *App) StartTheatre(windowed bool) {
 	}
 }
 
-// SetTheatreState records the synchronized network theatre state. The media
-// file is opened when the corresponding file-transfer task completes.
 func (a *App) SetTheatreState(state core.TheatreState) {
 	a.mu.Lock()
 	streamChanged := strings.TrimSpace(state.StreamURL) != a.theatreStreamURL || filepath.Base(strings.TrimSpace(state.Media)) != a.theatreMedia
@@ -129,7 +128,9 @@ func (a *App) SetTheatreState(state core.TheatreState) {
 	active := !state.Stopped && (state.Playing || state.StreamURL != "")
 	if active {
 		a.mode = ModeTheatre
-		a.broadcastWindow = true
+		if !wasTheatre {
+			a.broadcastWindow = true
+		}
 	} else if state.Stopped && wasTheatre {
 		a.mode = ModeBar
 	}
@@ -139,7 +140,7 @@ func (a *App) SetTheatreState(state core.TheatreState) {
 	}
 	w.Update(func() {
 		a.syncWindowOnMain(w, active || wasTheatre, active && !wasTheatre)
-		if a.theatrePlayer != nil && (state.Stopped || streamChanged) {
+		if a.theatrePlayer != nil && (state.Stopped || streamChanged || a.theatrePlayer.Err() != nil) {
 			a.theatrePlayer.Close()
 			a.theatrePlayer = nil
 		}
@@ -147,12 +148,16 @@ func (a *App) SetTheatreState(state core.TheatreState) {
 			return
 		}
 		if a.theatrePlayer == nil {
+			a.theatreError = ""
+			a.theatreStarted = time.Now()
 			if state.StreamURL == "" {
 				return
 			}
 			player, err := video.OpenURL(state.StreamURL)
 			if err != nil {
-				a.SetStatusNote("网络影院流打开失败: " + err.Error())
+				a.theatreError = "视频流打开失败，请检查连接及系统解码器"
+				log.Printf("theatre open failed: %v", err)
+				a.SetStatusNote(a.theatreError)
 				return
 			}
 			a.theatrePlayer = player.SetLoop(false)
@@ -223,12 +228,34 @@ func (a *App) buildBroadcastView(c *ui.Context, pal theme.Palette) {
 			a.mu.Lock()
 			mode := a.mode
 			player := a.theatrePlayer
+			streamURL := a.theatreStreamURL
 			a.mu.Unlock()
 			if mode == ModeTheatre {
-				if player != nil {
-					ui.Video(c, player).Fill().Fit(ui.Contain)
-				} else {
-					ui.Text(c, "正在加载网络影院视频…")
+				if player != nil && player.Err() != nil && a.theatreError == "" {
+					log.Printf("theatre playback failed: %v", player.Err())
+					a.theatreError = "播放失败，请检查课堂连接，或改用 H.264 / AAC 格式的 MP4"
+				}
+				message := a.theatreError
+				if player == nil && streamURL == "" {
+					message = "教师端未提供视频流地址，请重新播放"
+				}
+				if message == "" && (player == nil || !player.Ready()) {
+					message = "正在加载网络影院视频…"
+					if !a.theatreStarted.IsZero() && time.Since(a.theatreStarted) > 8*time.Second {
+						message = "视频加载较慢，请检查课堂连接和视频格式"
+					}
+					if player != nil {
+						c.After(300 * time.Millisecond)
+					}
+				}
+				if message != "" {
+					ui.Text(c, message).TextColor(ui.Hex("#EEEEEE"))
+				}
+				if player != nil && a.theatreError == "" {
+					ui.Video(c, player).Grow(1).FillWidth().Fit(ui.Contain)
+					if player.Err() != nil {
+						c.After(time.Millisecond)
+					}
 				}
 				return
 			}

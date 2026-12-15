@@ -80,6 +80,7 @@ const (
 	MsgExitPasswordReset    MsgType = 64
 	MsgStudentNetworkConfig MsgType = 65
 	MsgPolicyResult         MsgType = 66
+	MsgBroadcastRefresh     MsgType = 67
 
 	MsgExamPublish MsgType = 60
 	MsgExamAnswer  MsgType = 61

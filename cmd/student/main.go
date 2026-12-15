@@ -1,12 +1,10 @@
 package main
 
 import (
-	"context"
 	"flag"
 	"log"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -70,9 +68,6 @@ func main() {
 	}
 	mygo.App.SetName("矩联电子教室 MatrixClass - 学生端")
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
 	var app *student.App
 	var cleanup func()
 
@@ -103,25 +98,8 @@ func main() {
 		if err != nil {
 			log.Fatalf("init student runtime: %v", err)
 		}
-		startStudent := func() {
-			rt.App.SetStatusNote("正在搜索频道 ID: " + rt.App.Channel() + " ...")
-			go func() {
-				for ctx.Err() == nil {
-					if err := rt.Start(ctx); err == nil {
-						return
-					}
-					timer := time.NewTimer(1 * time.Second)
-					select {
-					case <-ctx.Done():
-						timer.Stop()
-						return
-					case <-timer.C:
-					}
-				}
-			}()
-		}
 		if !rt.App.InitialSetupRequired() {
-			startStudent()
+			rt.connect()
 		}
 		app = rt.App
 		cleanup = func() { _ = rt.Close() }
@@ -161,7 +139,6 @@ func main() {
 			app.RequestExit()
 			return
 		}
-		cancel()
 		mygo.App.Quit()
 	})
 

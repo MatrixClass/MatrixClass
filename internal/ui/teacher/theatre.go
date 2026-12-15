@@ -197,6 +197,7 @@ func (a *App) loadLocalVideo(path string) {
 	a.activeModeLabel = "网络影院"
 	a.statusNote = "网络影院正在播放: " + path
 	a.theatre.StreamURL = a.theatreStreamURL
+	a.theatre.SessionStream = true
 	a.publishTheatrePlayback()
 }
 

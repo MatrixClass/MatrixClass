@@ -26,6 +26,7 @@ func (a *App) loadNetworkConfig() {
 		}
 	}
 	a.networkMode = networkModeLabel(a.networkConfig.Mode)
+	a.teacherIP = a.networkConfig.TeacherIP
 	a.networkInterface = a.networkConfig.InterfaceName
 	a.ignoreVirtual = a.networkConfig.IgnoreVirtual
 	a.ignoreVPN = a.networkConfig.IgnoreVPN
@@ -34,6 +35,12 @@ func (a *App) loadNetworkConfig() {
 func (a *App) NetworkConfig() transport.NetworkConfig { return a.networkConfig }
 
 func (a *App) ApplyNetworkConfig(cfg transport.NetworkConfig) error {
+	if cfg.TeacherIP != "" {
+		ip := net.ParseIP(cfg.TeacherIP)
+		if ip.To4() == nil || !ip.IsGlobalUnicast() {
+			return errors.New("请填写有效的教师机局域网 IPv4 地址，或留空自动发现")
+		}
+	}
 	if cfg.Mode != transport.NetworkModeSingle && cfg.Mode != transport.NetworkModeMulti {
 		cfg.Mode = transport.NetworkModeMulti
 	}
@@ -53,6 +60,7 @@ func (a *App) ApplyNetworkConfig(cfg transport.NetworkConfig) error {
 		}
 	}
 	a.networkConfig = cfg
+	a.teacherIP = cfg.TeacherIP
 	a.networkMode = networkModeLabel(cfg.Mode)
 	a.networkInterface = cfg.InterfaceName
 	a.ignoreVirtual = cfg.IgnoreVirtual
@@ -132,13 +140,13 @@ func (a *App) loadChannel() string {
 			return ""
 		}
 	}
-	return channel
+	return strings.TrimLeft(channel, "0")
 }
 
 func (a *App) saveChannel(raw string) error {
-	channel := strings.TrimSpace(raw)
+	channel := strings.TrimLeft(strings.TrimSpace(raw), "0")
 	if channel == "" {
-		return errors.New("频道 ID 不能为空")
+		return errors.New("频道 ID 必须是正整数")
 	}
 	for _, r := range channel {
 		if r < '0' || r > '9' {
@@ -153,7 +161,9 @@ func (a *App) saveChannel(raw string) error {
 			return err
 		}
 	}
+	a.mu.Lock()
 	a.channel = channel
+	a.mu.Unlock()
 	return nil
 }
 
@@ -419,6 +429,7 @@ func (a *App) showSettingsWindow() {
 	a.updateDraft = updates.NewSource(a.updatePrefix)
 	mainWin := a.win
 	a.channelInput = a.channel
+	a.teacherIP = a.networkConfig.TeacherIP
 	a.networkMode = networkModeLabel(a.networkConfig.Mode)
 	a.networkInterface = a.networkConfig.InterfaceName
 	a.ignoreVirtual = a.networkConfig.IgnoreVirtual
@@ -480,6 +491,8 @@ func (a *App) SettingsView(c *ui.Context) {
 		ui.Scroll(c).Grow(1).FillWidth().Gap(10).ScrollbarAxes(false, true).Scrollbars(true).Children(func() {
 			ui.Text(c, "修改频道后将按新频道重新连接。").FontSize(12).TextColor(theme.GetPalette(false).TextMuted)
 			ui.TextInput(c, &a.channelInput).Placeholder("频道 ID（仅数字）").FillWidth().AutoFocus()
+			ui.Text(c, "教师机 IPv4 地址（可选，留空自动发现）").FontSize(12).Bold()
+			ui.TextInput(c, &a.teacherIP).Placeholder("例如 192.168.1.10").FillWidth()
 			ui.Text(c, "网络连接模式").FontSize(12).Bold()
 			if ui.Select(c, &a.networkMode, networkModeOptions()).Changed() {
 				a.Invalidate()
@@ -499,7 +512,7 @@ func (a *App) SettingsView(c *ui.Context) {
 			ui.Text(c, "学生端 · 版本 "+a.updateVersion).FontSize(12).Bold()
 			a.updateChecker.View(c, nil, &a.updateDraft)
 		})
-		cfg := transport.NetworkConfig{Mode: networkModeValue(a.networkMode), InterfaceName: a.networkInterface, IgnoreVirtual: a.ignoreVirtual, IgnoreVPN: a.ignoreVPN}
+		cfg := transport.NetworkConfig{TeacherIP: strings.TrimSpace(a.teacherIP), Mode: networkModeValue(a.networkMode), InterfaceName: a.networkInterface, IgnoreVirtual: a.ignoreVirtual, IgnoreVPN: a.ignoreVPN}
 		reconnect := strings.TrimSpace(a.channelInput) != a.channel || cfg != a.networkConfig || strings.TrimSpace(a.trustInput) != a.initialTrustInput
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
 			if ui.Button(c, "取消").Clicked() {
@@ -526,7 +539,7 @@ func (a *App) SettingsView(c *ui.Context) {
 					a.settingsError = err.Error()
 				} else {
 					a.statusNote = "正在切换频道 ID: " + a.channel
-					if a.onSetupComplete != nil {
+					if a.onNetworkConfig == nil && a.onSetupComplete != nil {
 						a.onSetupComplete(a.channel)
 					}
 					if a.settingsWin != nil {

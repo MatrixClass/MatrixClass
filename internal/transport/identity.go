@@ -245,6 +245,18 @@ func SignBeacon(id *TeacherIdentity, b protocol.DiscoveryBeacon) protocol.Discov
 	return b
 }
 
+func verifyTeacherSignature(pub ed25519.PublicKey, message, signature []byte) bool {
+	if len(pub) != ed25519.PublicKeySize {
+		return false
+	}
+	key := [ed25519.PublicKeySize]byte(pub)
+	key[31] &= 0x7f
+	if key == [ed25519.PublicKeySize]byte{} || key == [ed25519.PublicKeySize]byte{1} {
+		return false
+	}
+	return ed25519.Verify(pub, message, signature)
+}
+
 // VerifyBeacon checks the beacon signature and returns the signer key.
 func VerifyBeacon(b protocol.DiscoveryBeacon) (ed25519.PublicKey, error) {
 	pub, err := base64.StdEncoding.DecodeString(b.PubKey)
@@ -255,7 +267,7 @@ func VerifyBeacon(b protocol.DiscoveryBeacon) (ed25519.PublicKey, error) {
 	if err != nil || len(sig) != ed25519.SignatureSize {
 		return nil, ErrInvalidBeaconSig
 	}
-	if !ed25519.Verify(pub, beaconSigningBytes(b), sig) {
+	if !verifyTeacherSignature(pub, beaconSigningBytes(b), sig) {
 		return nil, ErrInvalidBeaconSig
 	}
 	return ed25519.PublicKey(pub), nil

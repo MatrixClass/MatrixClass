@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net"
 	"net/url"
 	"time"
@@ -28,6 +29,42 @@ func theatreStreamURL(raw, peer string) string {
 	return stream.String()
 }
 
+func (rt *Runtime) stopTheatreRelay() {
+	rt.theatreMu.Lock()
+	defer rt.theatreMu.Unlock()
+	if rt.closeTheatre != nil {
+		rt.closeTheatre()
+		rt.closeTheatre = nil
+		rt.theatreURL = ""
+		rt.theatreSession = ""
+	}
+}
+
+func (rt *Runtime) resolveTheatreStream(sess core.Session, state core.TheatreState) string {
+	if state.Stopped || !state.SessionStream {
+		rt.stopTheatreRelay()
+		return theatreStreamURL(state.StreamURL, sess.RemoteAddr())
+	}
+	rt.theatreMu.Lock()
+	defer rt.theatreMu.Unlock()
+	if rt.theatreSession == sess.ID() && rt.theatreURL != "" {
+		return rt.theatreURL
+	}
+	if rt.closeTheatre != nil {
+		rt.closeTheatre()
+		rt.closeTheatre = nil
+		rt.theatreURL = ""
+		rt.theatreSession = ""
+	}
+	url, stop, err := transport.StartTheatreRelay(sess)
+	if err != nil {
+		log.Printf("theatre relay unavailable: %v", err)
+		return theatreStreamURL(state.StreamURL, sess.RemoteAddr())
+	}
+	rt.theatreSession, rt.theatreURL, rt.closeTheatre = sess.ID(), url, stop
+	return url
+}
+
 func (rt *Runtime) applyClassroomPolicy(rule core.PolicyRule) core.PolicyResult {
 	if err := rt.Control.ApplyPolicy(rule); err != nil {
 		return core.PolicyResult{Status: "failed"}
@@ -46,20 +83,28 @@ func (rt *Runtime) wireHandlers() {
 		rt.stopMonitorStream()
 		rt.App.SetMonitoring(false)
 		rt.Files.SetTeacherSession(sess)
-		rt.App.SetStatusNote("已连接频道: " + rt.channel)
+		channel := rt.App.Channel()
+		mac := transport.WakeMAC(rt.Transport.NetworkStatus().LocalAddress, sess.RemoteAddr(), rt.Transport.NetworkConfig())
+		if mac == "" {
+			log.Printf("wake: no matching classroom adapter; MAC unavailable")
+		}
+		rt.App.SetStatusNote("已连接频道: " + channel)
 		rt.goLifecycle(func(ctx context.Context) { rt.acceptFileStreams(ctx, sess) })
 		env, err := protocol.NewEnvelope(protocol.MsgStudentRegister, rt.studentID, core.StudentInfo{
 			ID:          rt.studentID,
 			StudentNo:   rt.studentNo,
 			MachineName: rt.machineName,
-			MAC:         rt.macAddr,
-			Channel:     rt.channel,
+			MAC:         mac,
+			Channel:     channel,
 			Status:      core.StatusOnline,
 		})
 		if err == nil {
-			env.Channel = rt.channel
+			env.Channel = channel
 			env.Timestamp = time.Now().UnixMilli()
-			_ = sess.SendEnvelope(env)
+			if err := sess.SendEnvelope(env); err != nil {
+				log.Printf("student registration failed: %v", err)
+				_ = sess.Close()
+			}
 		}
 	})
 
@@ -81,7 +126,7 @@ func (rt *Runtime) wireHandlers() {
 			rt.Control.NotifyTeacherHeartbeat()
 			pong, err := protocol.NewEnvelope(protocol.MsgPong, rt.studentID, json.RawMessage(env.Payload))
 			if err == nil {
-				pong.Channel = rt.channel
+				pong.Channel = rt.App.Channel()
 				pong.Timestamp = time.Now().UnixMilli()
 				_ = sess.SendEnvelope(pong)
 			}
@@ -99,13 +144,13 @@ func (rt *Runtime) wireHandlers() {
 				if req.Enabled {
 					rt.App.SetStatusNote("教师端语音广播进行中")
 				} else {
-					rt.App.SetStatusNote("已连接频道: " + rt.channel)
+					rt.App.SetStatusNote("已连接频道: " + rt.App.Channel())
 				}
 			}
 		case protocol.MsgTheatreControl:
 			var ts core.TheatreState
 			if json.Unmarshal(env.Payload, &ts) == nil {
-				ts.StreamURL = theatreStreamURL(ts.StreamURL, sess.RemoteAddr())
+				ts.StreamURL = rt.resolveTheatreStream(sess, ts)
 				rt.App.SetTheatreState(ts)
 			}
 		case protocol.MsgAudioFrame:
@@ -198,14 +243,8 @@ func (rt *Runtime) wireHandlers() {
 		case protocol.MsgStudentNetworkConfig:
 			var cfg transport.NetworkConfig
 			if json.Unmarshal(env.Payload, &cfg) == nil {
-				if err := rt.App.ApplyNetworkConfig(cfg); err == nil {
-					rt.Transport.SetNetworkConfig(cfg)
-					go func() {
-						if err := rt.Transport.ReconnectStudent(context.Background(), rt.App.Channel()); err != nil {
-							rt.App.SetStatusNote("网络参数已保存，重连失败: " + err.Error())
-						}
-					}()
-				} else {
+				cfg.TeacherIP = rt.Transport.NetworkConfig().TeacherIP
+				if err := rt.App.ApplyNetworkConfig(cfg); err != nil {
 					rt.App.SetStatusNote("网络参数无效: " + err.Error())
 				}
 			}
@@ -284,7 +323,7 @@ func (rt *Runtime) sendRemoteEnvelope(sess core.Session, msgType protocol.MsgTyp
 		return
 	}
 	env.RequestID = requestID
-	env.Channel = rt.channel
+	env.Channel = rt.App.Channel()
 	env.Timestamp = time.Now().UnixMilli()
 	_ = sess.SendEnvelope(env)
 }

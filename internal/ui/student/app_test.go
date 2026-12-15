@@ -2,6 +2,7 @@ package student
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/video"
 
 	"nexlab/internal/control"
 	"nexlab/internal/core"
@@ -160,6 +162,40 @@ func TestStudentTrayMenuIncludesParameterSettings(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("student tray menu must include parameter settings")
+	}
+}
+
+func TestStudentManualTeacherIP(t *testing.T) {
+	count := 0
+	opts := Options{Channel: "7", NetworkConfigPath: filepath.Join(t.TempDir(), "net.json"), OnNetworkConfigComplete: func(transport.NetworkConfig) { count++ }, OnSetupComplete: func(string) { count++ }}
+	app := New(opts)
+	defer app.Close()
+	app.teacherIP = "192.168.11.21"
+	app.channelInput = "007"
+	tester := ui.NewTester(app.SettingsView, 480, 540)
+	tester.Frame()
+	if err := tester.Click("保存并重连"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	reopened := New(opts)
+	defer reopened.Close()
+	if count != 1 || reopened.NetworkConfig().TeacherIP != "192.168.11.21" || app.Channel() != "7" {
+		t.Fatalf("callbacks=%d config=%+v channel=%s", count, reopened.NetworkConfig(), app.Channel())
+	}
+	if err := app.ApplyNetworkConfig(transport.NetworkConfig{TeacherIP: "bad"}); err == nil {
+		t.Fatal("invalid teacher address accepted")
+	}
+}
+
+func TestConnectionNoticeShowsCause(t *testing.T) {
+	app := New(Options{Channel: "7"})
+	defer app.Close()
+	app.SetConnectionState(false, "教师端指纹与已绑定的指纹不匹配")
+	tester := ui.NewTester(app.ConnectionNoticeView, 440, 190)
+	tester.Frame()
+	if !tester.HasText("教师端指纹与已绑定的指纹不匹配") || !tester.HasText("频道 ID: 7") {
+		t.Fatal(tester.Texts())
 	}
 }
 
@@ -329,6 +365,87 @@ func TestStudentCheckInRequiresManualClassName(t *testing.T) {
 	}
 	if !strings.Contains(app.statusNote, "班级和姓名") {
 		t.Fatalf("status = %q, want class-name validation", app.statusNote)
+	}
+}
+
+func TestTheatreHTTPPlayback(t *testing.T) {
+	path := os.Getenv("MATRIXCLASS_TEST_MP4")
+	if path == "" {
+		t.Skip("set MATRIXCLASS_TEST_MP4 to a playable MP4")
+	}
+	listener, err := transport.ListenKCP("127.0.0.1:0", transport.DefaultKCPConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	right, err := transport.DialKCP(listener.Addr().String(), transport.DefaultKCPConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	student, err := transport.NewSmuxSession(right, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer student.Close()
+	go func() {
+		left, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		teacher, err := transport.NewSmuxSession(left, true, nil)
+		if err != nil {
+			return
+		}
+		defer teacher.Close()
+		for {
+			_, stream, err := teacher.AcceptStream()
+			if err != nil {
+				return
+			}
+			go transport.ServeTheatreStream(stream, func(w http.ResponseWriter, req *http.Request) {
+				http.ServeFile(w, req, path)
+			})
+		}
+	}()
+	url, stop, err := transport.StartTheatreRelay(student)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	app := newTestStudentApp()
+	app.mode = ModeTheatre
+	player, err := video.OpenURL(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer player.Close()
+	app.theatrePlayer = player.SetMuted(true).SetLoop(false)
+	player.Play()
+	tester := ui.NewTester(app.View, 720, 460)
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); {
+		tester.Frame()
+		if err := player.Err(); err != nil {
+			t.Fatal(err)
+		}
+		if player.Ready() {
+			pixel := tester.Image().RGBAAt(360, 230)
+			if max(pixel.R, pixel.G, pixel.B) < 100 {
+				t.Fatalf("expected a colored video frame, got %v", pixel)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("video did not produce a first frame")
+}
+
+func TestTheatreMissingURLIsVisible(t *testing.T) {
+	app := newTestStudentApp()
+	app.SetTheatreState(core.TheatreState{Playing: true, Media: "lesson.mp4"})
+	tester := ui.NewTester(app.View, 720, 460)
+	tester.Frame()
+	if !tester.HasText("教师端未提供视频流地址，请重新播放") {
+		t.Fatal("missing stream URL must not leave a blank player")
 	}
 }
 

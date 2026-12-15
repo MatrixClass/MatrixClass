@@ -13,6 +13,18 @@ import (
 	"nexlab/internal/protocol"
 )
 
+func TestLateDuplicateDoesNotRestartReassembly(t *testing.T) {
+	manager := NewManager()
+	defer manager.Close()
+	first := buildMcastPacket(42, 0, 2, []byte("a"))
+	manager.processIncomingMulticastPacket(first)
+	manager.processIncomingMulticastPacket(buildMcastPacket(42, 1, 2, []byte("b")))
+	manager.processIncomingMulticastPacket(first)
+	if len(manager.mcastReasm) != 0 {
+		t.Fatal("late duplicate restarted a completed frame")
+	}
+}
+
 func buildMcastPacket(seq uint64, idx, total int, payload []byte) []byte {
 	pkt := make([]byte, mcastHeaderSize+len(payload))
 	binary.BigEndian.PutUint16(pkt[0:2], mcastPacketMagic)

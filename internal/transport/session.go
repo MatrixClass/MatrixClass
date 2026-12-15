@@ -89,6 +89,7 @@ type KCPConn struct {
 	mu            sync.Mutex
 	readDeadline  time.Time
 	writeDeadline time.Time
+	lastSendError error
 	closed        bool
 	closeOnce     sync.Once
 	done          chan struct{}
@@ -144,7 +145,11 @@ func newKCPConn(conv uint32, udpConn net.PacketConn, remoteAddr net.Addr, ownsCo
 			}
 			pkt = enc
 		}
-		_, _ = kc.udpConn.WriteTo(pkt, kc.remoteAddr)
+		if _, err := kc.udpConn.WriteTo(pkt, kc.remoteAddr); err != nil {
+			kc.mu.Lock()
+			kc.lastSendError = err
+			kc.mu.Unlock()
+		}
 	})
 	_ = kcp.SetMTU(cfg.MTU)
 	kcp.WndSize(cfg.SndWnd, cfg.RcvWnd)
@@ -362,6 +367,7 @@ func (c *KCPConn) Stats() KCPStats {
 
 // KCPListener accepts incoming KCP connections multiplexed over a single UDP socket.
 type KCPListener struct {
+	discovery  atomic.Pointer[discoveryReply]
 	udpConn    net.PacketConn
 	cfg        KCPConfig
 	mu         sync.Mutex
@@ -377,6 +383,10 @@ func ListenKCP(addr string, cfg KCPConfig) (*KCPListener, error) {
 	pc, err := net.ListenPacket("udp4", addr)
 	if err != nil {
 		return nil, err
+	}
+	if udp, ok := pc.(*net.UDPConn); ok {
+		_ = udp.SetReadBuffer(4 << 20)
+		_ = udp.SetWriteBuffer(4 << 20)
 	}
 	return ServeKCP(pc, cfg), nil
 }
@@ -405,6 +415,10 @@ func (l *KCPListener) readLoop() {
 			default:
 				continue
 			}
+		}
+		if reply := l.discovery.Load(); reply.matches(buf[:n]) {
+			_, _ = l.udpConn.WriteTo(reply.answer, raddr)
+			continue
 		}
 		pkt := make([]byte, n)
 		copy(pkt, buf[:n])
@@ -584,6 +598,8 @@ func DialKCPWithNetwork(addr string, cfg KCPConfig, network NetworkConfig) (*KCP
 	if err != nil {
 		return nil, err
 	}
+	_ = pc.SetReadBuffer(4 << 20)
+	_ = pc.SetWriteBuffer(4 << 20)
 	conv := cfg.Conv
 	if conv == 0 {
 		var b [4]byte

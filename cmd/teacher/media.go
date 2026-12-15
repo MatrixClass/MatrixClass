@@ -118,29 +118,29 @@ func (rt *Runtime) broadcastLoop(ctx context.Context) {
 					broadcastActive.Store(false)
 					continue
 				}
-				frame, err := rt.Media.CaptureScreenMax(1280, 720)
+				frame, err := rt.Media.CaptureScreenMax(1920, 1080)
 				if err != nil {
 					continue
 				}
 				changed := rt.Media.LastFrameChanged()
-				explicitKF := !broadcastActive.Swap(true) || rt.forceKeyFrame.Swap(false) || !slices.Equal(lastTargets, targets)
-				periodicKF := changed && bcastSeq > 0 && bcastSeq%150 == 0
-				forceKF := explicitKF || periodicKF
+				requested := rt.forceKeyFrame.Swap(false)
+				forceKF := !broadcastActive.Swap(true) || requested || !slices.Equal(lastTargets, targets)
 				if !forceKF && !changed && time.Since(lastSentAt) < 2500*time.Millisecond {
 					continue
 				}
-				bcastSeq++
-				if forceKF {
-					frame.KeyFrame = true
-				}
-				lastSentAt = time.Now()
-				encoded, err := rt.Media.EncodeFrame(frame, int(rt.App.MonitorQual()))
+				frame.Seq = bcastSeq + 1
+				frame.KeyFrame = forceKF || !changed || frame.Seq%60 == 0
+				encoded, err := rt.Media.EncodeFrame(frame, rt.App.CurrentBroadcastConfig().Quality)
 				if err != nil {
+					rt.forceKeyFrame.Store(true)
 					continue
 				}
 				if current, active := rt.App.BroadcastTargets(); !active || !slices.Equal(targets, current) {
+					rt.forceKeyFrame.Store(true)
 					continue
 				}
+				bcastSeq = frame.Seq
+				lastSentAt = time.Now()
 				lastTargets = targets
 				if len(targets) == 0 {
 					_ = rt.Transport.BroadcastMulticast(encoded)

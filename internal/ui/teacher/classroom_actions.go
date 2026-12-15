@@ -65,15 +65,11 @@ func (a *App) CurrentBroadcastConfig() core.BroadcastConfig {
 	if a.broadcastWindowedFlag.Load() {
 		mode = core.BroadcastWindowed
 	}
-	qual := int(a.qualValue.Load())
-	if qual <= 0 {
-		qual = 75
-	}
 	return core.BroadcastConfig{
 		Mode:         mode,
 		WithAudio:    true,
-		FPS:          24,
-		Quality:      qual,
+		FPS:          15,
+		Quality:      85,
 		UseMulticast: a.mcastFlag.Load(),
 		SourceID:     a.teacherID,
 	}
@@ -366,20 +362,8 @@ func (a *App) ExecutePower(action core.PowerAction) {
 }
 
 func (a *App) ExecutePowerTargets(action core.PowerAction, targets []string) {
-	if len(targets) == 0 && action == core.PowerWake {
-		woken := 0
-		for _, st := range a.listStudents() {
-			if st.MAC == "" || a.opts.Control == nil {
-				continue
-			}
-			_ = a.opts.Control.ExecutePower(core.PowerWake, st.MAC)
-			woken++
-		}
-		if woken == 0 {
-			a.statusNote = "没有记录到学生机 MAC 地址，无法远程开机"
-		} else {
-			a.statusNote = fmt.Sprintf("已向 %d 台学生机发送网络唤醒包", woken)
-		}
+	if action == core.PowerWake {
+		a.wakeStudents(targets)
 		return
 	}
 	if len(targets) == 0 {
@@ -393,12 +377,6 @@ func (a *App) ExecutePowerTargets(action core.PowerAction, targets []string) {
 	}
 	for _, id := range targets {
 		mac := macMap[id]
-		// Only Wake-on-LAN is executed locally: it sends a magic packet to
-		// the (powered-off) student. Shutdown/reboot/logoff must never run
-		// on the teacher's own machine; students execute them on receipt.
-		if action == core.PowerWake && mac != "" && a.opts.Control != nil {
-			_ = a.opts.Control.ExecutePower(action, mac)
-		}
 		a.sendControlEnvelope(protocol.MsgPowerCommand, map[string]any{"action": action, "mac": mac}, []string{id})
 	}
 	if len(targets) > 1 {
@@ -406,6 +384,60 @@ func (a *App) ExecutePowerTargets(action core.PowerAction, targets []string) {
 	} else {
 		a.statusNote = fmt.Sprintf("已发送电源指令: %s", action)
 	}
+}
+
+func (a *App) wakeStudents(targets []string) {
+	devices := make(map[string]string)
+	for _, id := range targets {
+		devices[id] = ""
+	}
+	for _, st := range a.listStudents() {
+		if _, selected := devices[st.ID]; selected || len(targets) == 0 {
+			devices[st.ID] = st.MAC
+		}
+	}
+	if len(devices) == 0 {
+		a.statusNote = "没有设备记录，请先让学生端连接一次"
+		return
+	}
+	ctx, ok := a.lifecycleContext()
+	if !ok {
+		return
+	}
+	send := func() {
+		sent, failed, missing := 0, 0, 0
+		for _, mac := range devices {
+			if ctx.Err() != nil {
+				return
+			}
+			if mac == "" {
+				missing++
+				continue
+			}
+			if a.opts.Control == nil || a.opts.Control.ExecutePower(core.PowerWake, mac) != nil {
+				failed++
+				continue
+			}
+			sent++
+		}
+		a.SetStatusNote(fmt.Sprintf("唤醒包：已发送 %d 台，失败 %d 台，缺少 MAC %d 台", sent, failed, missing))
+	}
+	a.mu.Lock()
+	if a.lifecycleClosed {
+		a.mu.Unlock()
+		return
+	}
+	attached := a.win != nil
+	if attached {
+		a.lifecycleWG.Add(1)
+	}
+	a.mu.Unlock()
+	if !attached {
+		send()
+		return
+	}
+	a.statusNote = "正在发送网络唤醒包…"
+	go func() { defer a.lifecycleWG.Done(); send() }()
 }
 
 func (a *App) resetStudentExitPassword() {

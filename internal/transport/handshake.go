@@ -44,6 +44,8 @@ var (
 	serverHelloMagic = []byte("MCS1")
 
 	ErrHandshakeFailed = errors.New("transport: secure handshake failed")
+	errHelloProtocol   = errors.New("unexpected server hello")
+	errHelloSignature  = errors.New("bad teacher signature")
 	ErrRecordTooLarge  = errors.New("transport: secure record too large")
 )
 
@@ -131,23 +133,23 @@ func clientHandshake(conn net.Conn, trust TeacherTrust, supportsMode bool) (net.
 	}
 	hello = append(hello, nonce...)
 	if _, err := conn.Write(hello); err != nil {
-		return nil, nil, fmt.Errorf("%w: write client hello: %v", ErrHandshakeFailed, err)
+		return nil, nil, fmt.Errorf("%w: write client hello: %w", ErrHandshakeFailed, err)
 	}
 
 	reply := make([]byte, serverHelloSize)
 	if _, err := io.ReadFull(conn, reply); err != nil {
-		return nil, nil, fmt.Errorf("%w: read server hello: %v", ErrHandshakeFailed, err)
+		return nil, nil, fmt.Errorf("%w: read server hello: %w", ErrHandshakeFailed, err)
 	}
 	sessionOnly := supportsMode && string(reply[:4]) == sessionOnlyMagic
 	if !sessionOnly && !bytes.Equal(reply[:4], serverHelloMagic) {
-		return nil, nil, fmt.Errorf("%w: unexpected server hello", ErrHandshakeFailed)
+		return nil, nil, fmt.Errorf("%w: %w", ErrHandshakeFailed, errHelloProtocol)
 	}
 	serverEph := reply[4:36]
 	identity := ed25519.PublicKey(append([]byte(nil), reply[36:36+ed25519.PublicKeySize]...))
 	sig := reply[36+ed25519.PublicKeySize:]
 	transcript := handshakeTranscript(hello, serverEph, identity, reply[:4])
-	if !ed25519.Verify(identity, append([]byte(handshakeSigLabel), transcript...), sig) {
-		return nil, nil, fmt.Errorf("%w: bad teacher signature", ErrHandshakeFailed)
+	if !verifyTeacherSignature(identity, append([]byte(handshakeSigLabel), transcript...), sig) {
+		return nil, nil, fmt.Errorf("%w: %w", ErrHandshakeFailed, errHelloSignature)
 	}
 	serverPub, err := ecdh.X25519().NewPublicKey(serverEph)
 	if err != nil {

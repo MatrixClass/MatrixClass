@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -41,6 +42,109 @@ func waitForManagerCondition(t *testing.T, timeout time.Duration, condition func
 			t.Fatalf("manager condition not met within %s", timeout)
 		case <-ticker.C:
 		}
+	}
+}
+
+func TestReconnectInterruptsPendingDiscovery(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	port := freeUDPPort(t)
+	cfg := DiscoveryConfig{Port: port, BroadcastAddr: fmt.Sprintf("127.0.0.1:%d", port), Interval: 30 * time.Millisecond}
+	student := NewManager(WithDiscoveryConfig(cfg), WithTeacherTrust(NewMemoryTrust("")))
+	defer student.Close()
+	first := make(chan error, 1)
+	go func() { first <- student.StartStudent(ctx, "1") }()
+	waitForManagerCondition(t, time.Second, func() bool { student.mu.RLock(); defer student.mu.RUnlock(); return student.starting })
+	identity, err := GenerateTeacherIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	teacher := NewManager(WithDiscoveryConfig(cfg), WithTeacherIdentity(identity), WithFingerprintPinning(false))
+	defer teacher.Close()
+	if err := teacher.StartTeacher(ctx, "127.0.0.1:0", protocol.DiscoveryBeacon{Channel: "2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := student.ReconnectStudent(ctx, "2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-first; !errors.Is(err, context.Canceled) {
+		t.Fatalf("old discovery: %v", err)
+	}
+	if len(student.Sessions()) != 1 {
+		t.Fatal("missing session on replacement channel")
+	}
+}
+
+func TestSignedDiscoveryWithoutPassiveBroadcast(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	identity, err := GenerateTeacherIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	teacher := NewManager(WithTeacherIdentity(identity), WithDiscoveryConfig(DiscoveryConfig{Port: 0}))
+	defer teacher.Close()
+	if err := teacher.StartTeacher(ctx, "127.0.0.1:0", protocol.DiscoveryBeacon{Channel: "7"}); err != nil {
+		t.Fatal(err)
+	}
+	occupied, err := net.ListenPacket("udp4", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	config := DiscoveryConfig{Port: occupied.LocalAddr().(*net.UDPAddr).Port, ProbeAddr: teacher.listener.Addr().String()}
+	registered := make(chan protocol.Envelope, 1)
+	teacher.OnEnvelope(func(_ core.Session, env protocol.Envelope) { registered <- env })
+	student := NewManager(WithTeacherTrust(NewMemoryTrust(identity.Fingerprint())), WithDiscoveryConfig(config))
+	defer student.Close()
+	if err := student.StartStudent(ctx, "7"); err != nil {
+		t.Fatal(err)
+	}
+	waitForManagerCondition(t, time.Second, func() bool { return len(teacher.Sessions()) == 1 })
+	env, err := protocol.NewEnvelope(protocol.MsgStudentRegister, "student-1", core.StudentInfo{ID: "student-1", Channel: "7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := student.Sessions()[0].SendEnvelope(env); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-registered:
+		if got.Type != protocol.MsgStudentRegister || got.SenderID != "student-1" {
+			t.Fatal(got)
+		}
+	case <-ctx.Done():
+		t.Fatal("teacher did not receive registration")
+	}
+}
+
+func TestDiscoveryReportsWrongFingerprintWithoutConnecting(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	id, err := GenerateTeacherIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := GenerateTeacherIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	teacher := NewManager(WithTeacherIdentity(id), WithDiscoveryConfig(DiscoveryConfig{}))
+	defer teacher.Close()
+	if err := teacher.StartTeacher(ctx, "127.0.0.1:0", protocol.DiscoveryBeacon{Channel: "7"}); err != nil {
+		t.Fatal(err)
+	}
+	student := NewManager(WithTeacherTrust(NewMemoryTrust(other.Fingerprint())), WithDiscoveryConfig(DiscoveryConfig{Port: freeUDPPort(t), ProbeAddr: teacher.listener.Addr().String()}))
+	defer student.Close()
+	var mismatch bool
+	student.OnConnectionState(func(connected bool, reason string) {
+		if !connected && strings.Contains(reason, "指纹不匹配") {
+			mismatch = true
+			cancel()
+		}
+	})
+	if err := student.StartStudent(ctx, "7"); !errors.Is(err, context.Canceled) || !mismatch || len(teacher.Sessions()) != 0 {
+		t.Fatalf("wrong teacher not rejected: %v", err)
 	}
 }
 

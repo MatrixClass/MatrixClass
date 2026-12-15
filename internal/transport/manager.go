@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"sort"
@@ -113,10 +114,7 @@ func WithCipherKey(key []byte) ManagerOption {
 func WithMulticastRateLimit(bytesPerSec int) ManagerOption {
 	return func(m *Manager) {
 		if bytesPerSec > 0 {
-			burst := bytesPerSec
-			if burst < 64*1024 {
-				burst = 64 * 1024
-			}
+			burst := max(64*1024, bytesPerSec/100)
 			m.mcastLimiter = rate.NewLimiter(rate.Limit(bytesPerSec), burst)
 		}
 	}
@@ -183,10 +181,11 @@ type ringEntry struct {
 }
 
 type mcastReassembly struct {
-	total     int
-	received  int
-	chunks    [][]byte
-	createdAt time.Time
+	total        int
+	received     int
+	chunks       [][]byte
+	createdAt    time.Time
+	lastProgress time.Time
 }
 
 // Manager implements core.TransportManager for both Teacher and Student roles.
@@ -511,6 +510,7 @@ func (m *Manager) StartTeacher(ctx context.Context, listenAddr string, beacon pr
 		m.mcastKey = key
 		m.mcastCipher.Store(mc)
 		beacon = SignBeacon(m.identity, beacon)
+		listener.enableDiscovery(beacon)
 	}
 
 	var mcastTarget *net.UDPAddr
@@ -541,6 +541,7 @@ func (m *Manager) StartTeacher(ctx context.Context, listenAddr string, beacon pr
 	m.mcastTarget = mcastTarget
 	m.mcastConn = mcastConn
 	m.broadcaster = bc
+	log.Printf("transport: teacher ready channel=%s UDP=%s discovery=%d", beacon.Channel, listener.Addr(), m.discoveryCfg.Port)
 
 	go m.acceptLoop()
 	m.started = true
@@ -591,12 +592,14 @@ func (m *Manager) acceptLoop() {
 		}
 		// The handshake waits for the peer, so it must not stall Accept.
 		go func(raw net.Conn) {
+			log.Printf("transport: handshake request from %s", raw.RemoteAddr())
 			secured, err := serverHandshake(raw, m.identity, !m.sessionOnlyIdentity)
 			if err != nil {
 				log.Printf("transport: rejected %s: %v", raw.RemoteAddr(), err)
 				_ = raw.Close()
 				return
 			}
+			log.Printf("transport: handshake response queued for %s", raw.RemoteAddr())
 			m.serveAccepted(secured)
 		}(conn)
 	}
@@ -661,7 +664,9 @@ func (m *Manager) StartStudent(ctx context.Context, channel string) error {
 	m.mu.Unlock()
 
 	if err := m.connectStudentOnce(channel); err != nil {
-		m.notifyConnectionState(false, err.Error())
+		if !errors.Is(err, context.Canceled) {
+			m.reportConnectError(err)
+		}
 		m.mu.Lock()
 		if !m.closed {
 			if m.cancel != nil {
@@ -691,6 +696,9 @@ func (m *Manager) ReconnectStudent(ctx context.Context, channel string) error {
 	if m.closed {
 		m.mu.Unlock()
 		return ErrConnClosed
+	}
+	if m.role == core.RoleStudent && m.starting && m.cancel != nil {
+		m.cancel()
 	}
 	if m.role != core.RoleStudent || !m.started {
 		m.mu.Unlock()
@@ -757,7 +765,7 @@ func (m *Manager) connectStudentOnce(channel string) error {
 	ctx := m.ctx
 	connectionGeneration := m.connectionGen.Load()
 	teacherAddr := m.explicitTeacherAddr
-	dPort := m.discoveryCfg.Port
+	discovery := m.discoveryCfg
 	explicitMcast := m.explicitMcastListen
 	networkConfig := m.networkConfig
 	trust := m.trust
@@ -765,11 +773,20 @@ func (m *Manager) connectStudentOnce(channel string) error {
 
 	var discovered DiscoveredTeacher
 	if teacherAddr == "" {
-		listenAddr := discoveryListenAddr(dPort, networkConfig)
-		if dPort <= 0 {
-			listenAddr = fmt.Sprintf(":%d", DefaultDiscoveryPort)
+		listenAddr := discoveryListenAddr(discovery.Port, networkConfig)
+		if networkConfig.TeacherIP != "" {
+			discovery.ProbeAddr = net.JoinHostPort(networkConfig.TeacherIP, "39100")
 		}
-		d, err := ListenDiscoveryFiltered(ctx, listenAddr, channel, trustedBeaconFilter(trust))
+		var lastReason string
+		report := func(reason string) {
+			if reason != lastReason && ctx.Err() == nil && m.connectionGenerationCurrent(connectionGeneration) {
+				lastReason = reason
+				log.Printf("discovery: channel=%s %s", channel, reason)
+				m.notifyConnectionState(false, reason)
+			}
+		}
+		log.Printf("discovery: waiting channel=%s listen=%s probe=%s", channel, listenAddr, discovery.ProbeAddr)
+		d, err := listenDiscovery(ctx, listenAddr, channel, trustedBeaconFilter(trust, report), discovery, report)
 		if err != nil {
 			return err
 		}
@@ -779,6 +796,7 @@ func (m *Manager) connectStudentOnce(channel string) error {
 			host = "127.0.0.1"
 		}
 		teacherAddr = net.JoinHostPort(host, strconv.Itoa(d.Beacon.KCPPort))
+		log.Printf("discovery: verified channel=%s teacher=%s", channel, teacherAddr)
 	}
 
 	kcpConn, err := DialKCPWithNetwork(teacherAddr, m.kcpCfg, networkConfig)
@@ -787,10 +805,20 @@ func (m *Manager) connectStudentOnce(channel string) error {
 	}
 	var sessConn net.Conn = kcpConn
 	if trust != nil {
+		stop := context.AfterFunc(ctx, func() { _ = kcpConn.Close() })
 		secured, _, err := ClientHandshake(kcpConn, trust)
-		if err != nil {
+		stop()
+		if ctx.Err() != nil {
 			_ = kcpConn.Close()
-			return err
+			return ctx.Err()
+		}
+		if err != nil {
+			stats := kcpConn.Stats()
+			kcpConn.mu.Lock()
+			sendErr := kcpConn.lastSendError
+			kcpConn.mu.Unlock()
+			_ = kcpConn.Close()
+			return &handshakeFailure{addr: teacherAddr, cause: err, stats: stats, sendErr: sendErr}
 		}
 		sessConn = secured
 	}
@@ -801,6 +829,9 @@ func (m *Manager) connectStudentOnce(channel string) error {
 	}
 	sess.SetOnClose(func(closed core.Session) {
 		m.removeSession(closed.ID())
+		if ctx.Err() != nil || !m.connectionGenerationCurrent(connectionGeneration) {
+			return
+		}
 		m.notifyConnectionState(false, "教师端连接已断开")
 		m.scheduleStudentReconnect(connectionGeneration)
 	})
@@ -831,23 +862,82 @@ func (m *Manager) connectStudentOnce(channel string) error {
 	if cb != nil {
 		cb(sess)
 	}
+	if ctx.Err() != nil || sess.isClosed() || !m.connectionGenerationCurrent(connectionGeneration) {
+		_ = sess.Close()
+		return ErrConnClosed
+	}
+	log.Printf("transport: connected channel=%s teacher=%s", channel, teacherAddr)
 	m.notifyConnectionState(true, "")
 	return nil
 }
 
+type handshakeFailure struct {
+	addr           string
+	cause, sendErr error
+	stats          KCPStats
+}
+
+func (failure *handshakeFailure) Error() string {
+	return fmt.Sprintf("teacher=%s tx=%d rx=%d retransmits=%d send_error=%v: %v", failure.addr, failure.stats.TxPackets, failure.stats.RxPackets, failure.stats.Retransmits, failure.sendErr, failure.cause)
+}
+
+func (failure *handshakeFailure) Unwrap() error { return failure.cause }
+
+func (m *Manager) reportConnectError(err error) {
+	reason := "连接失败，请检查网卡和端口配置"
+	var failure *handshakeFailure
+	errors.As(err, &failure)
+	var timeout net.Error
+	switch {
+	case errors.Is(err, ErrUntrustedTeacher), errors.Is(err, ErrInvalidFingerprnt):
+		reason = "教师端指纹验证失败，请联系管理员核对教师身份"
+	case errors.Is(err, errHelloProtocol):
+		reason = "握手协议不兼容，请确认两端安装了同一测试版"
+	case errors.Is(err, errHelloSignature):
+		reason = "教师端握手签名无效，已拒绝连接，请核对教师身份"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		reason = "握手期间连接中断，正在重试"
+	case errors.As(err, &timeout) && timeout.Timeout():
+		switch {
+		case failure != nil && failure.stats.RxPackets > 0:
+			reason = "已收到 UDP 数据，但握手回复不完整或无效"
+		case failure != nil && failure.sendErr != nil:
+			reason = "本机 UDP 发送失败，请检查所选网卡及网络权限"
+		default:
+			reason = "握手超时，未收到 UDP 回复，请核对教师机地址及防火墙"
+		}
+	case errors.Is(err, ErrHandshakeFailed):
+		reason = "会话密钥协商失败，请检查两端日志"
+	}
+	if failure != nil {
+		reason = failure.addr + " · " + reason
+	}
+	log.Printf("transport: student connection failed: %v", err)
+	m.notifyConnectionState(false, reason)
+}
+
 // trustedBeaconFilter skips unsigned beacons and, once a teacher is pinned,
 // beacons signed by any other key. A nil trust accepts every beacon.
-func trustedBeaconFilter(trust TeacherTrust) func(protocol.DiscoveryBeacon) bool {
+func trustedBeaconFilter(trust TeacherTrust, report func(string)) func(protocol.DiscoveryBeacon) bool {
 	if trust == nil {
 		return nil
 	}
 	return func(b protocol.DiscoveryBeacon) bool {
 		pub, err := VerifyBeacon(b)
 		if err != nil {
+			if report != nil {
+				report("教师端广播验证失败，请核对两端版本")
+			}
 			return false
 		}
 		pinned := trust.Pinned()
-		return pinned == "" || pinned == Fingerprint(pub)
+		if pinned != "" && pinned != Fingerprint(pub) {
+			if report != nil {
+				report("教师端指纹不匹配，请联系管理员核对教师身份")
+			}
+			return false
+		}
+		return true
 	}
 }
 
@@ -899,6 +989,8 @@ func (m *Manager) scheduleStudentReconnect(closedGeneration uint64) {
 			}
 			if err := m.connectStudentOnce(channel); err == nil {
 				return
+			} else if ctx.Err() == nil && m.connectionGenerationCurrent(generation) {
+				m.reportConnectError(err)
 			}
 			m.recordReconnect("KCP reconnect attempt failed")
 			backoff *= 2

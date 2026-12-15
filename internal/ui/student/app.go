@@ -84,6 +84,7 @@ type App struct {
 	barAutoDockSeq      uint64
 	handRaised          bool
 	connected           bool
+	connectionReason    string
 	broadcasting        bool
 	broadcastWindow     bool
 	remoteControlled    bool
@@ -129,6 +130,7 @@ type App struct {
 	networkConfigPath   string
 	networkConfig       transport.NetworkConfig
 	networkInterface    string
+	teacherIP           string
 	networkMode         string
 	ignoreVirtual       bool
 	ignoreVPN           bool
@@ -153,6 +155,8 @@ type App struct {
 	theatreMedia     string
 	theatreStreamURL string
 	theatrePlaying   bool
+	theatreError     string
+	theatreStarted   time.Time
 	lastFrameAt      time.Time
 	pendingFrame     *core.VideoFrame
 	frameScheduled   atomic.Bool
@@ -215,10 +219,10 @@ func New(opts Options) *App {
 	app.loadNetworkConfig()
 	app.loadUpdateSource()
 	app.exitPasswordHash = app.loadExitPasswordHash()
-	app.channelInput = app.channel
 	if configured := app.loadChannel(); configured != "" {
 		app.channel = configured
 	}
+	app.channelInput = app.channel
 	if opts.InitialSetup || app.exitPasswordHash == "" || app.loadChannel() == "" {
 		app.passwordMode = passwordModeSetup
 	} else {
@@ -490,13 +494,15 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 				w.SetFullScreen(true)
 			}
 		case ModeTheatre:
-			w.SetFullScreen(false)
+			w.SetFullScreen(!bcastWin)
 			w.SetClosable(true)
 			w.SetAlwaysOnTop(true)
 			w.SetResizable(true)
 			w.SetMinimumSize(480, 320)
-			w.SetSize(720, 460)
-			w.Center()
+			if bcastWin {
+				w.SetSize(720, 460)
+				w.Center()
+			}
 		case ModeCheckIn:
 			w.SetFullScreen(false)
 			w.SetAlwaysOnTop(true)

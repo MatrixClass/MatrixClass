@@ -57,6 +57,52 @@ func waitForTeacherCondition(t *testing.T, timeout time.Duration, condition func
 	}
 }
 
+func TestSignedActiveDiscoveryPopulatesTeacherRoster(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	identity, err := transport.GenerateTeacherIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	teacher, err := NewRuntimeWithStore("7", "teacher-local", "教师端", t.TempDir(), nil, false, nil, identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer teacher.Close()
+	defer teacher.App.Close()
+	addr := freeUDPAddr(t)
+	if err := teacher.Transport.StartTeacher(ctx, addr, protocol.DiscoveryBeacon{Channel: "7", TeacherID: "teacher-local"}); err != nil {
+		t.Fatal(err)
+	}
+	trust := transport.NewFileTrust(filepath.Join(t.TempDir(), "trusted-teacher.txt"))
+	discovery, err := net.ResolveUDPAddr("udp4", freeUDPAddr(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := transport.NewManager(transport.WithTeacherTrust(trust), transport.WithDiscoveryConfig(transport.DiscoveryConfig{Port: discovery.Port, ProbeAddr: addr}))
+	defer client.Close()
+	client.OnSession(func(session core.Session) {
+		env, err := protocol.NewEnvelope(protocol.MsgStudentRegister, "stu-test", core.StudentInfo{ID: "stu-test", Channel: "7"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.Channel = "7"
+		if err := session.SendEnvelope(env); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := client.StartStudent(ctx, "7"); err != nil {
+		t.Fatal(err)
+	}
+	waitForTeacherCondition(t, 2*time.Second, func() bool {
+		device, ok := teacher.Classroom.GetStudent("stu-test")
+		return ok && device.Status == core.StatusOnline
+	})
+	if trust.Pinned() != "" {
+		t.Fatal("session-only teacher was pinned")
+	}
+}
+
 func TestEndToEndTeacherStudentKCPIntegration(t *testing.T) {
 	requireDesktopCapture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
