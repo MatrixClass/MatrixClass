@@ -68,4 +68,4 @@
 - 补丁工具链是社区维护，非官方 Go；已知限制：race detector 不可用、CGO/FIPS 无保证（本项目 CGO_ENABLED=0，不受影响）。
 - Win7 无更新版（7600 无 SP1）只在 go-legacy-win7 声称支持；go-win7 要求 SP1+更新。目标机房机器建议至少 Win7 SP1。
 - 本文档未含实机验证，第 2–3 步是真正的验收关口。
-- Win7 客户端的自动更新按 `updatepkg.Filename` 只认 `matrixclass-<role>-windows-amd64-<ver>-setup.exe`（标准包），在新系统上才能启动；按 OS 版本选 `win7` 包尚未实现，Win7/8.1 机器目前需手动下载 `win7` 安装包更新。
+- Win7 客户端的自动更新已按 OS 版本选择安装包（`internal/updates/legacy_windows.go` 用 `RtlGetNtVersionNumbers` 判断 major<10，`installer()` 走 `win7` 文件名）；未实机验证。

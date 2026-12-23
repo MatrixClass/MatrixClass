@@ -17,6 +17,9 @@ func installer(role, tag string) string {
 		return ""
 	}
 	platform := runtime.GOOS
+	if platform == "windows" && legacyWindows() {
+		platform = "win7"
+	}
 	if platform == "linux" {
 		if _, err := os.Stat("/etc/debian_version"); err == nil {
 			platform = "deb"

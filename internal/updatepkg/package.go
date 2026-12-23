@@ -42,8 +42,8 @@ func Filename(role, platform, arch, tag string) string {
 	version := strings.TrimPrefix(tag, "v")
 	prefix := "matrixclass-" + role
 	switch platform {
-	case "windows":
-		return prefix + "-windows-" + arch + "-" + version + "-setup.exe"
+	case "windows", "win7":
+		return prefix + "-" + platform + "-" + arch + "-" + version + "-setup.exe"
 	case "darwin":
 		return "matrixclass-macos-universal.dmg"
 	case "deb":

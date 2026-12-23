@@ -83,6 +83,7 @@ func TestPackageNames(t *testing.T) {
 	for platform, want := range map[string]string{
 		"deb":     "matrixclass-teacher_1.2.0_arm64.deb",
 		"rpm":     "matrixclass-teacher-1.2.0-1.aarch64.rpm",
+		"win7":    "matrixclass-teacher-win7-arm64-1.2.0-setup.exe",
 		"darwin":  "matrixclass-macos-universal.dmg",
 		"unknown": "",
 	} {
