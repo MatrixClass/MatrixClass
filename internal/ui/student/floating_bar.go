@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"nexlab/internal/ui/theme"
+	"nexlab/internal/updates"
 )
 
 func (a *App) positionBarTopCenter(w *mygo.Window) {
@@ -134,15 +135,21 @@ func (a *App) buildFloatingBarView(c *ui.Context, pal theme.Palette) {
 	if hovered != wasHovered {
 		go a.setBarHovered(hovered)
 	}
+	// The corners outside the radius are unpainted: without per-pixel alpha
+	// (no DirectComposition on Windows 7/8.1) they show as black.
+	barRadius, dockRadius := float32(10), float32(5)
+	if updates.LegacyWindows() {
+		barRadius, dockRadius = 0, 0
+	}
 
 	if docked {
-		root.Radius(5).Padding(2, 0).Center().Border(1, pal.CardBorder).Children(func() {
+		root.Radius(dockRadius).Padding(2, 0).Center().Border(1, pal.CardBorder).Children(func() {
 			ui.Box(c).Width(72).Height(3).Radius(2).Background(pal.Accent)
 		})
 		return
 	}
 
-	root.Radius(10).Border(1, pal.CardBorder).Padding(6, 7).Gap(6).Children(func() {
+	root.Radius(barRadius).Border(1, pal.CardBorder).Padding(6, 7).Gap(6).Children(func() {
 		// Top draggable floating bar
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).DragWindow().Children(func() {
 			ui.Badge(c, a.channel).Background(pal.Selection).TextColor(pal.Text)
