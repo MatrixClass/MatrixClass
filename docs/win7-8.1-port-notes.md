@@ -47,7 +47,7 @@
 
 已提交的改动，未改 go.mod、未改 `go` 指令：
 
-1. **CI 新 job `build-win7`**（`.github/workflows/ci.yml`）：ubuntu-latest 上下载 `go-legacy-win7-1.27.3-1.linux_amd64.tar.gz`（校验 sha256 `069cedda…`），解压到 `/usr/local/go-legacy-win7`，用其交叉编译 `windows/amd64` 的 teacher/student（无 Win7 ARM64，只出 amd64），产物作为 `win7-amd64` artifact 上传；`test-and-build` 的 needs 已加入该 job。
+1. **CI 构建矩阵包含 win7**（`.github/workflows/ci.yml`）：`build-targets` 的 matrix 里加了 `windows/amd64 + toolchain: legacy` 一项，该行跳过 setup-go、改装 `go-legacy-win7-1.27.3-1.linux_amd64.tar.gz`（校验 sha256 `069cedda…`）到 `/usr/local/go-legacy-win7`，产物 artifact 名 `win7-amd64`；其余目标沿用标准 Go。打包 job（`package-windows` / `package-linux` / `package-macos`）`needs: build-targets`，形成「二进制 → 安装包」两阶段。
 2. **Win8+ / Win10-only API 无守卫调用补洞**（这些调用在 Win7 上会因 LazyProc 找不到符号直接 panic）：
    - `third_party/mygo/internal/windows/menudraw.go`：`menuFace` 里 `SystemParametersInfoForDpi`（Win10 1607+）加 `has()` 守卫，缺失时沿用默认 Segoe UI 12 号菜单字体。
    - `third_party/mygo/internal/windows/nowplaying.go`：`mediaControls` 开头检查 `combase.dll` 的 `WindowsCreateString` / `RoGetActivationFactory` 是否可用（Win8+ 才有 WinRT），缺失则直接返回 0（无媒体控制，不影响其它功能）。
