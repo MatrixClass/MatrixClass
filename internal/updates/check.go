@@ -19,11 +19,16 @@ const releasePage = "https://github.com/MatrixClass/MatrixClass/releases"
 
 type Release struct {
 	prefix  string
-	Tag     string `json:"tag_name"`
-	Notes   string `json:"body"`
-	Draft   bool   `json:"draft"`
-	Preview bool   `json:"prerelease"`
-	Newer   bool   `json:"-"`
+	Tag     string         `json:"tag_name"`
+	Notes   string         `json:"body"`
+	Draft   bool           `json:"draft"`
+	Preview bool           `json:"prerelease"`
+	Assets  []releaseAsset `json:"assets"`
+	Newer   bool           `json:"-"`
+}
+
+type releaseAsset struct {
+	Name string `json:"name"`
 }
 
 func check(ctx context.Context, endpoint, page, current string) (Release, error) {

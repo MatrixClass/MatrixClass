@@ -53,6 +53,10 @@
    - `third_party/mygo/internal/windows/nowplaying.go`：`mediaControls` 开头检查 `combase.dll` 的 `WindowsCreateString` / `RoGetActivationFactory` 是否可用（Win8+ 才有 WinRT），缺失则直接返回 0（无媒体控制，不影响其它功能）。
 3. **Release 增加 `build-windows-win7` job**（`.github/workflows/release.yml`）：windows-latest 上下载 `go-legacy-win7-1.27.3-1.windows_amd64.zip`（校验 sha256 `cb9c8e50…`），用其跑 `scripts/build-windows.ps1 -Architectures amd64` 输出到 `dist/win7`，收集时改名为 `matrixclass-win7-amd64.zip`、`matrixclass-{teacher,student}-win7-amd64-<ver>-setup.exe`，作为 `release-windows-win7` artifact 进 `publish`；发布说明表格加 Win7 行。与标准 `windows-amd64` 产物同名会冲突，故用 `win7` 命名区分。
 4. **标准安装程序加 Windows 10 版本检查**（`packaging/windows/matrixclass-role.nsi` `.onInit` 用 WinVer.nsh `${AtLeastWin10}`，低于 Win10 弹框并 Abort）；`build-windows.ps1 -LegacyWindows` 给 win7 包传 `/DLEGACY_WINDOWS` 跳过该检查。本机用 NSIS 3.10 makensis 实测四种组合（teacher/student × 有无 `LEGACY_WINDOWS`）均可编译。
+5. **Win7 实机(VM)测试后修的三个问题**：
+   - **GPU 渲染**（`third_party/mygo/internal/gpu/d3d11/d3d11.go`）：`flipModel()` 用 `RtlGetNtVersionNumbers` 判定 Windows 8+；Win7 上 `newRenderer` 直接报错，UI 走内存绘制，`makeGPU` 首次失败后不再周期性重试。Win7 VM 实测日志只有 `drawing without the GPU: d3d11: the flip-model swap chain needs Windows 8 or later`，界面/广播正常。
+   - **单实例锁**（`third_party/mygo/single_instance.go`）：新增 `singleInstanceCanForward()`（临时 Unix socket 探针）——Win7/8.1 无 AF_UNIX 时首实例只持文件锁、不启监听；后启动实例拿不到锁即返回 false 退出（不再无限等待锁）。Win7 VM 实测连启两次仅 1 个 student 进程。
+   - **更新包选择**（`internal/updates/check.go`、`view.go`）：`Release` 解析 GitHub API `assets`；`installer()` 在 Win7 下若 release 没有对应 `win7` 安装包则返回空，更新窗口提示"当前版本暂未提供 Windows 7 / 8.1 安装包，请前往官网下载。"并只显示官网下载入口。`TestReleaseHasAsset` 覆盖。
 
 审查后确认已自带守卫/可安全降级的点：DPI（`GetDpiForWindow/System`、`GetDpiForMonitor`、`AdjustWindowRectExForDpi`、`GetSystemMetricsForDpi` 均有 `has()` 守卫）、DirectComposition（`Find()` 失败退避重试，普通窗口走 GDI 绘制路径）、`IDXGIOutput1::DuplicateOutput`（失败回退 GDI 抓屏）、`d3dcompiler_47.dll` 缺失时用预编译 shader（`shaders.go`）。
 

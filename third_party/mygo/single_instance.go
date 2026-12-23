@@ -75,6 +75,18 @@ func (a *Application) RequestSingleInstanceLock() bool {
 		return true
 	}
 	path := singleInstanceSocket(singleInstanceKey(a.Name()))
+	if !singleInstanceCanForward() {
+		// No Unix-domain sockets (Windows 7/8.1): the lock alone keeps a
+		// single instance; a later launch cannot hand its command line
+		// over, so it exits instead of waiting for the holder forever.
+		lock, err := openSingleInstanceLock(singleInstanceLockPath(path))
+		if err != nil || lock == nil {
+			return false
+		}
+		singleInstance.lock, singleInstance.path = lock, path
+		a.OnQuit(stopSecondInstances)
+		return true
+	}
 	wd, _ := os.Getwd()
 	// Read before GTK starts in this process: it takes the token from the
 	// environment.
@@ -267,3 +279,17 @@ func singleInstanceSocket(name string) string {
 func singleInstanceLockPath(socket string) string {
 	return strings.TrimSuffix(socket, ".sock") + ".lock"
 }
+
+// singleInstanceCanForward reports whether this system has the Unix-domain
+// sockets later launches hand their command line over through. Windows 7 and
+// 8.1 do not: AF_UNIX arrived with Windows 10.
+var singleInstanceCanForward = sync.OnceValue(func() bool {
+	path := singleInstanceSocket(singleInstanceKey("probe-" + strconv.Itoa(os.Getpid())))
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return false
+	}
+	ln.Close()
+	_ = os.Remove(path)
+	return true
+})

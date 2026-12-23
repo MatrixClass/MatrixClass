@@ -12,7 +12,7 @@ import (
 
 var publicKey string
 
-func installer(role, tag string) string {
+func installer(role string, release Release) string {
 	if publicKey == "" {
 		return ""
 	}
@@ -27,7 +27,27 @@ func installer(role, tag string) string {
 			platform = "rpm"
 		}
 	}
-	return updatepkg.Filename(role, platform, runtime.GOARCH, tag)
+	name := updatepkg.Filename(role, platform, runtime.GOARCH, release.Tag)
+	if platform == "win7" && !release.hasAsset(name) {
+		// A release published before the win7 target existed has no such
+		// installer: leave Windows 7/8.1 to the download page.
+		return ""
+	}
+	return name
+}
+
+// hasAsset reports whether the release lists the named asset. A release
+// without an asset list (the redirect fallback) is taken to have it.
+func (release Release) hasAsset(name string) bool {
+	if len(release.Assets) == 0 {
+		return true
+	}
+	for _, asset := range release.Assets {
+		if asset.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (checker *Checker) Attach(ctx context.Context, parent *mygo.Window, role, version, prefix string, automatic bool, refresh func()) {
@@ -47,7 +67,12 @@ func (checker *Checker) Attach(ctx context.Context, parent *mygo.Window, role, v
 				return
 			}
 			session, cancel := context.WithCancel(ctx)
-			panel := &updateWindow{ctx: session, checker: checker, role: role, version: version, release: release, name: installer(role, release.Tag), source: NewSource(release.prefix)}
+			name := installer(role, release)
+			status := ""
+			if name == "" && publicKey != "" && legacyWindows() {
+				status = "当前版本暂未提供 Windows 7 / 8.1 安装包，请前往官网下载。"
+			}
+			panel := &updateWindow{ctx: session, checker: checker, role: role, version: version, release: release, name: name, status: status, source: NewSource(release.prefix)}
 			active = panel
 			panel.win = mygo.NewWindow(mygo.WindowOptions{Title: "MatrixClass 软件更新", Width: 560, Height: 490, MinWidth: 500, MinHeight: 420, AlwaysOnTop: role == "student", Content: ui.View(panel.view)})
 			stop := context.AfterFunc(ctx, func() { panel.win.Destroy() })

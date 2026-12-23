@@ -11,6 +11,19 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestReleaseHasAsset(t *testing.T) {
+	listed := Release{Assets: []releaseAsset{{Name: "matrixclass-student-win7-amd64-1.1.4-setup.exe"}}}
+	if !listed.hasAsset("matrixclass-student-win7-amd64-1.1.4-setup.exe") {
+		t.Fatal("listed asset not found")
+	}
+	if listed.hasAsset("matrixclass-student-win7-amd64-1.1.5-setup.exe") {
+		t.Fatal("missing asset reported present")
+	}
+	if !(Release{}).hasAsset("anything") {
+		t.Fatal("release without assets must be taken to have it")
+	}
+}
+
 func TestUpdateSources(t *testing.T) {
 	for _, raw := range []string{"", "https://ghfast.top/", "https://gh-proxy.com/", "https://ghproxy.net/", "https://mirror.example.org/github/"} {
 		source := NewSource(raw)
@@ -58,7 +71,7 @@ func TestMirrorCheckUsesSelectedPrefix(t *testing.T) {
 		if request.URL.Path != "/proxy/"+latestAPI {
 			t.Errorf("unexpected mirror request: %s", request.URL.Path)
 		}
-		fmt.Fprint(w, `{"tag_name":"v1.2.3"}`)
+		fmt.Fprint(w, `{"tag_name":"v1.2.3","assets":[{"name":"matrixclass-student-win7-amd64-1.2.3-setup.exe"}]}`)
 	}))
 	defer server.Close()
 	previous := http.DefaultClient
@@ -72,6 +85,9 @@ func TestMirrorCheckUsesSelectedPrefix(t *testing.T) {
 	case result := <-got:
 		if result.downloadBase() != server.URL+"/proxy/"+releasePage+"/download/v1.2.3" {
 			t.Fatal(result.downloadBase())
+		}
+		if !result.hasAsset("matrixclass-student-win7-amd64-1.2.3-setup.exe") || len(result.Assets) != 1 {
+			t.Fatalf("assets not decoded: %+v", result.Assets)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatalf("mirror failed: %s", checker.Status())

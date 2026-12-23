@@ -41,6 +41,19 @@ var (
 
 var procDCompositionCreateDevice = syscall.NewLazyDLL(device.SystemDir() + `\dcomp.dll`).NewProc("DCompositionCreateDevice")
 
+var (
+	procRtlGetNtVersionNumbers = syscall.NewLazyDLL(device.SystemDir() + `\ntdll.dll`).NewProc("RtlGetNtVersionNumbers")
+)
+
+// flipModel reports Windows 8 or later, whose DXGI 1.2 makes the flip-model
+// swap chains the renderer presents through. Windows 7's DXGI 1.1 refuses
+// them (DXGI_ERROR_INVALID_CALL), and there the frames draw in memory.
+var flipModel = sync.OnceValue(func() bool {
+	var major, minor, build uint32
+	procRtlGetNtVersionNumbers.Call(uintptr(unsafe.Pointer(&major)), uintptr(unsafe.Pointer(&minor)), uintptr(unsafe.Pointer(&build)))
+	return major > 6 || major == 6 && minor >= 2
+})
+
 type guid struct {
 	Data1 uint32
 	Data2 uint16
@@ -453,6 +466,9 @@ func NewComposed(hwnd uintptr) (*Renderer, error) { return newRenderer(hwnd, tru
 func newRenderer(hwnd uintptr, composed bool) (*Renderer, error) {
 	if hwnd == 0 {
 		return nil, errors.New("d3d11: no window")
+	}
+	if !flipModel() {
+		return nil, errors.New("d3d11: the flip-model swap chain needs Windows 8 or later")
 	}
 	r := &Renderer{hwnd: hwnd, composed: composed, uncapped: pacing.Uncapped, images: map[uint64]*texture{}}
 	d, err := acquireDevice()
