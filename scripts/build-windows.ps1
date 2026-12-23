@@ -17,6 +17,8 @@ param(
     [string]$Version = "",
     [switch]$SkipPackage,
     [string]$NsisPath = "",
+    # Package binaries already in $OutputDir (matrixclass-<app>-windows-<arch>.exe) instead of building.
+    [switch]$SkipBuild,
     # Build the Windows 7/8.1 installer, which skips the Windows 10 check.
     [switch]$LegacyWindows
 )
@@ -43,6 +45,7 @@ $nsis = if ($SkipPackage) { $null } else { Resolve-NsisCompiler $NsisPath }
 foreach ($arch in $Architectures) {
     Write-Host "Building windows/$arch (version $Version)"
     foreach ($app in @("teacher", "student")) {
+        if ($SkipBuild) { continue }
         $iconPng = Join-Path $script:RepoRoot "packaging/windows/matrixclass-$app.png"
         $iconIco = Join-Path $outputPath "matrixclass-$app-windows-$arch.ico"
         $iconSyso = Join-Path $script:RepoRoot "cmd/$app/rsrc_windows_$arch.syso"

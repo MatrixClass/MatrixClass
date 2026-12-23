@@ -80,9 +80,10 @@ jobs:
           go version
           mkdir -p "ci-out/$name"
           suffix=""
-          if [ "$GOOS" = "windows" ]; then suffix=".exe"; fi
-          go build -tags nexlab_nowebview -o "ci-out/$name/matrixclass-teacher${suffix}" ./cmd/teacher
-          go build -tags nexlab_nowebview -o "ci-out/$name/matrixclass-student${suffix}" ./cmd/student
+          ldflags="-s -w -X main.version=0.1.0"
+          if [ "$GOOS" = "windows" ]; then suffix=".exe"; ldflags="$ldflags -H windowsgui"; fi
+          go build -trimpath -tags nexlab_nowebview -ldflags "$ldflags" -o "ci-out/$name/matrixclass-teacher${suffix}" ./cmd/teacher
+          go build -trimpath -tags nexlab_nowebview -ldflags "$ldflags" -o "ci-out/$name/matrixclass-student${suffix}" ./cmd/student
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.ARTIFACT }}
@@ -98,6 +99,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
       - name: Install NSIS
         shell: pwsh
         run: |
@@ -105,27 +109,24 @@ jobs:
           if (-not (Test-Path "$nsisDir\makensis.exe")) { choco install nsis -y --no-progress }
           if (-not (Test-Path "$nsisDir\makensis.exe")) { throw "NSIS install failed" }
           "NSIS_EXE=$nsisDir\makensis.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Stage binaries from build-targets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/windows, dist/win7 | Out-Null
+          foreach ($arch in @("amd64", "arm64")) {
+            foreach ($app in @("teacher", "student")) {
+              Copy-Item "artifacts/windows-$arch/matrixclass-$app.exe" "dist/windows/matrixclass-$app-windows-$arch.exe"
+            }
+          }
+          foreach ($app in @("teacher", "student")) {
+            Copy-Item "artifacts/win7-amd64/matrixclass-$app.exe" "dist/win7/matrixclass-$app-windows-amd64.exe"
+          }
       - name: Build Windows packages
         shell: pwsh
-        run: ./scripts/build-windows.ps1 -OutputDir dist/windows -Architectures amd64,arm64 -NsisPath $env:NSIS_EXE
-      - name: Install go-legacy-win7 (patched Go runtime for Windows 7/8.1)
-        shell: pwsh
-        run: |
-          $ProgressPreference = 'SilentlyContinue'
-          $zip = "$env:RUNNER_TEMP\go-legacy-win7.zip"
-          Invoke-WebRequest -Uri "https://github.com/thongtech/go-legacy-win7/releases/download/v1.27.3-1/go-legacy-win7-1.27.3-1.windows_amd64.zip" -OutFile $zip
-          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne "cb9c8e505b6d0f2e11abb17698d8dcfcecf9ecec592a497c4ce27ad2e5db5666") { throw "go-legacy-win7 sha256 mismatch: $hash" }
-          Expand-Archive -LiteralPath $zip -DestinationPath "$env:RUNNER_TEMP\glw" -Force
-          $root = (Get-ChildItem "$env:RUNNER_TEMP\glw" -Recurse -Filter go.exe | Where-Object { $_.Directory.Name -eq 'bin' } | Select-Object -First 1).Directory.Parent.FullName
-          "$root\bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append -InputObject ("LEGACY_GO_BIN=$root\bin")
+        run: ./scripts/build-windows.ps1 -OutputDir dist/windows -Architectures amd64,arm64 -NsisPath $env:NSIS_EXE -SkipBuild
       - name: Build Windows 7/8.1 packages (amd64)
         shell: pwsh
-        run: |
-          $env:GOROOT = Split-Path $env:LEGACY_GO_BIN
-          $env:PATH = "$env:LEGACY_GO_BIN;$env:PATH"
-          go version
-          ./scripts/build-windows.ps1 -OutputDir dist/win7 -Architectures amd64 -NsisPath $env:NSIS_EXE -LegacyWindows
+        run: ./scripts/build-windows.ps1 -OutputDir dist/win7 -Architectures amd64 -NsisPath $env:NSIS_EXE -SkipBuild -LegacyWindows
       - name: Collect artifacts
         shell: pwsh
         run: |
@@ -152,12 +153,24 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
       - name: Install packaging tools
         run: sudo apt-get update && sudo apt-get install -y rpm dpkg-dev
+      - name: Stage binaries from build-targets
+        shell: bash
+        run: |
+          mkdir -p dist/linux
+          for arch in amd64 arm64 loong64; do
+            for app in teacher student; do
+              cp "artifacts/linux-$arch/matrixclass-$app" "dist/linux/matrixclass-$app-linux-$arch"
+            done
+          done
       - name: Build Linux packages
         shell: bash
         run: |
-          sh scripts/build-linux-package.sh dist/linux amd64 arm64 loong64
+          SKIP_BUILD=1 sh scripts/build-linux-package.sh dist/linux amd64 arm64 loong64
           for arch in amd64 arm64; do
             sh scripts/build-linux-distro-packages.sh dist/linux "$arch"
           done
@@ -185,12 +198,25 @@ jobs:
       SIGN_ADHOC: "1"
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/download-artifact@v4
         with:
-          go-version-file: go.mod
+          path: artifacts
+      - name: Stage binaries from build-targets
+        shell: bash
+        run: |
+          mkdir -p dist/darwin
+          for arch in amd64 arm64; do
+            for app in teacher student; do
+              cp "artifacts/darwin-$arch/matrixclass-$app" "dist/darwin/matrixclass-$app-darwin-$arch"
+            done
+          done
+          for app in teacher student; do
+            lipo -create -output "dist/darwin/matrixclass-$app-darwin-universal" \
+              "dist/darwin/matrixclass-$app-darwin-amd64" "dist/darwin/matrixclass-$app-darwin-arm64"
+          done
       - name: Build macOS packages
         shell: bash
-        run: sh scripts/build-darwin-package.sh dist/darwin
+        run: SKIP_BUILD=1 sh scripts/build-darwin-package.sh dist/darwin
       - name: Collect artifacts
         shell: bash
         run: |
