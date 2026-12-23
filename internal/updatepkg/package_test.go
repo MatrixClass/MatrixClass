@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -76,6 +77,46 @@ func TestSignedDownload(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 {
 		t.Fatal("failed downloads left files behind")
+	}
+}
+
+func TestSignedWindows7Download(t *testing.T) {
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := base64.StdEncoding.EncodeToString(public)
+	root := t.TempDir()
+	name := Filename("student", "win7", "amd64", "v1.2.0")
+	if name != "matrixclass-student-win7-amd64-1.2.0-setup.exe" {
+		t.Fatal(name)
+	}
+	if err := os.WriteFile(filepath.Join(root, name), []byte("installer"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Sign(root, "v1.2.0", key, base64.StdEncoding.EncodeToString(private)); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "updates.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var index manifest
+	if err := json.Unmarshal(data, &index); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := index.Files[name]; !ok {
+		t.Fatalf("manifest missing %s", name)
+	}
+	server := httptest.NewServer(http.FileServer(http.Dir(root)))
+	defer server.Close()
+	dir := t.TempDir()
+	path, err := Download(t.Context(), server.URL, "v1.2.0", name, key, dir, func(int) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "installer" {
+		t.Fatalf("%q: %v", got, err)
 	}
 }
 
