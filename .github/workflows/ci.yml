@@ -68,10 +68,6 @@ jobs:
   build-win7:
     name: build-win7
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [amd64, arm64]
     steps:
       - uses: actions/checkout@v4
       - name: Install go-legacy-win7 (Go 1.27.3)
@@ -83,21 +79,21 @@ jobs:
           sudo tar -C /usr/local -xzf /tmp/go-legacy-win7.tar.gz
           echo "/usr/local/go-legacy-win7/bin" >> "$GITHUB_PATH"
           echo "GOROOT=/usr/local/go-legacy-win7" >> "$GITHUB_ENV"
-      - name: Build for Windows 7+
+      - name: Build for Windows 7+ (amd64 only; no ARM64 Win7 exists)
         shell: bash
         env:
           GOOS: windows
-          GOARCH: ${{ matrix.arch }}
+          GOARCH: amd64
           CGO_ENABLED: 0
         run: |
           go version
-          mkdir -p "ci-out/win7-${GOARCH}"
-          go build -tags nexlab_nowebview -o "ci-out/win7-${GOARCH}/matrixclass-teacher.exe" ./cmd/teacher
-          go build -tags nexlab_nowebview -o "ci-out/win7-${GOARCH}/matrixclass-student.exe" ./cmd/student
+          mkdir -p ci-out/win7-amd64
+          go build -tags nexlab_nowebview -o ci-out/win7-amd64/matrixclass-teacher.exe ./cmd/teacher
+          go build -tags nexlab_nowebview -o ci-out/win7-amd64/matrixclass-student.exe ./cmd/student
       - uses: actions/upload-artifact@v4
         with:
-          name: win7-${{ matrix.arch }}
-          path: ci-out/win7-${{ matrix.arch }}/*
+          name: win7-amd64
+          path: ci-out/win7-amd64/*
           if-no-files-found: error
 
   test-and-build:
