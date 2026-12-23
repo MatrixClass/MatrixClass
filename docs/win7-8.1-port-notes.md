@@ -1,0 +1,58 @@
+# Windows 7 / 8.1 适配方案（实测）
+
+日期：2026-12-23。结论基于本机用 Go 1.20.14 实际编译全项目 + 静态审查 mygo Windows 后端的 API 使用，**未在真实 Win7/8.1 机器上运行**。
+
+## TL;DR
+
+**不要回退 Go 版本。用补丁版工具链（thongtech/go-legacy-win7 或 XTLS/go-win7）保持 Go 1.27.3 编译，代码几乎零改动；剩余工作是运行时行为验证 + 个别优雅降级补丁。**
+
+## 为什么不能回退 Go 1.20（实测）
+
+用 go1.20.14 把 go.mod/mygo 的 `go 1.27.3` 改成 1.20 后编译全部 internal 包，剩余硬伤：
+
+| 缺失 | 位置 | 量 |
+|---|---|---|
+| `crypto/hkdf`（Go 1.24+） | internal/transport/handshake.go | 2 处调用，手写 shim 可解决 |
+| `context.AfterFunc`（Go 1.21+） | internal/filetransfer、transport、updates | 12 处，可写本地 helper |
+| x/sys v0.50 / modernc libc 声明 `go 1.26` | 依赖 | 降级依赖版本即可 |
+| **vendored mygo + klauspost 全家**用 `iter`/`weak`/`encoding/json/v2`/`cmp`/`maps`/`slices`/`structs` | third_party/mygo | **553 处、476 个文件** |
+
+最后一项意味着要 fork 并大改 mygo——UI 框架整个是它，不可行。Go 1.20 路线判死。
+
+## 可行路线：补丁版工具链
+
+两个维护中的项目，都通过改 Go runtime 而非改应用代码来恢复 Win7/8/8.1：
+
+- **thongtech/go-legacy-win7**（首选）：Go 1.27 系，官方测试矩阵覆盖 Win7 7600（免更新）→ Win8.1 9600 → Win11，补丁表公开（PE 头改 6.1、ProcessPrng→RtlGenRandom、LOAD_LIBRARY_SEARCH_SYSTEM32 回退、WSA_FLAG_NO_HANDLE_INHERIT 回退、FAT32/网络目录枚举回退等），并保留了运行时探测回退而非盲 revert。
+- **XTLS/go-win7**：1.27.x main / 1.26.x check，Win7 SP1 + 2016-04 前更新为基线，长期维护承诺到 1.30.x。
+
+用法：把补丁版 SDK 当普通 Go SDK 用（GOROOT 指过去），项目源码与 go.mod 一行不改，CI 把 setup-go 换成下载该 SDK 即可。
+
+## 运行时层面的 Win7/8.1 风险点（mygo 审查结果）
+
+| API | 系统要求 | Win7/8.1 上的行为 |
+|---|---|---|
+| `SetProcessDpiAwarenessContext` | Win10 1703 | `has(proc)` 守卫，失败静默跳过 ✓ |
+| `GetDpiForWindow/GetDpiForSystem` | Win10 1607 | `has()` 守卫 ✓；8.1 有 shcore `GetDpiForMonitor` ✓ |
+| `DCompositionCreateDevice`(dcomp.dll) | Win8 | `Find()` 失败 → composition() 打日志并退避重试；**需实测**无 DComp 时窗口是否仍正常呈现（WARP/软件路径存在）⚠ |
+| D3D11 device | FL 11.0/10.1/10.0 + WARP fallback | Win7 平台更新后 ✓；老 GPU 只到 FL 10.0 也可创建 |
+| `GetPointerTouchInfo`(WM_POINTER) | Win8 | Win7 无 WM_POINTER 消息，处理器收不到消息即无害；鼠标路径独立 ✓ |
+| `WindowsCreateString`(combase，nowplaying) | Win8 | 可选功能，调用失败应降级 ⚠ 需验证 |
+| WASAPI 音频 | Vista+ | ✓ |
+| WebView2 | — | 未使用（构建带 `nexlab_nowebview`，WebView2 不进依赖）✓ |
+| DwmFlush | Vista+ | ✓ |
+| CreateDXGIFactory1 | Win7 + 平台更新 | ✓ |
+
+## 执行清单
+
+1. 在本机装 go-legacy-win7 SDK，原样构建 `cmd/teacher`、`cmd/student`（预期一次通过，因为 go.mod 不动）。
+2. 找一台 Win7 SP1 / 8.1 实机或 VM：教师端+学生端跑通连接（KCP/多播在 Win7 的 UDP 栈上验证）。
+3. 实测点：窗口是否渲染（无 DComp 时）、音频、DPI 显示、锁屏/远程桌面控制、SQLite 存储。
+4. 对第 3 步暴露的降级缺口，在 mygo 里补 `has()` 守卫或功能开关（预期极少量改动）。
+5. CI：build-targets 增加一个用补丁 SDK 的 job，产出 `*-win7.zip` 发布物。
+
+## 风险
+
+- 补丁工具链是社区维护，非官方 Go；已知限制：race detector 不可用、CGO/FIPS 无保证（本项目 CGO_ENABLED=0，不受影响）。
+- Win7 无更新版（7600 无 SP1）只在 go-legacy-win7 声称支持；go-win7 要求 SP1+更新。目标机房机器建议至少 Win7 SP1。
+- 本文档未含实机验证，第 2–3 步是真正的验收关口。
