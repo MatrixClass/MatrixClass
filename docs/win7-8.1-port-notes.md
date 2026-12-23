@@ -43,6 +43,17 @@
 | DwmFlush | Vista+ | ✓ |
 | CreateDXGIFactory1 | Win7 + 平台更新 | ✓ |
 
+## 落地进展（dev-win7 分支）
+
+已提交的改动，未改 go.mod、未改 `go` 指令：
+
+1. **CI 新 job `build-win7`**（`.github/workflows/ci.yml`）：ubuntu-latest 上下载 `go-legacy-win7-1.27.3-1.linux_amd64.tar.gz`（校验 sha256 `069cedda…`），解压到 `/usr/local/go-legacy-win7`，用其交叉编译 `windows/amd64`、`windows/arm64` 的 teacher/student，产物作为 `win7-amd64` / `win7-arm64` artifact 上传；`test-and-build` 的 needs 已加入该 job。
+2. **Win8+ / Win10-only API 无守卫调用补洞**（这些调用在 Win7 上会因 LazyProc 找不到符号直接 panic）：
+   - `third_party/mygo/internal/windows/menudraw.go`：`menuFace` 里 `SystemParametersInfoForDpi`（Win10 1607+）加 `has()` 守卫，缺失时沿用默认 Segoe UI 12 号菜单字体。
+   - `third_party/mygo/internal/windows/nowplaying.go`：`mediaControls` 开头检查 `combase.dll` 的 `WindowsCreateString` / `RoGetActivationFactory` 是否可用（Win8+ 才有 WinRT），缺失则直接返回 0（无媒体控制，不影响其它功能）。
+
+审查后确认已自带守卫/可安全降级的点：DPI（`GetDpiForWindow/System`、`GetDpiForMonitor`、`AdjustWindowRectExForDpi`、`GetSystemMetricsForDpi` 均有 `has()` 守卫）、DirectComposition（`Find()` 失败退避重试，普通窗口走 GDI 绘制路径）、`IDXGIOutput1::DuplicateOutput`（失败回退 GDI 抓屏）、`d3dcompiler_47.dll` 缺失时用预编译 shader（`shaders.go`）。
+
 ## 执行清单
 
 1. 在本机装 go-legacy-win7 SDK，原样构建 `cmd/teacher`、`cmd/student`（预期一次通过，因为 go.mod 不动）。

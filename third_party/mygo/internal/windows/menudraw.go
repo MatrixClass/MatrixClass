@@ -328,8 +328,10 @@ func (b *Backend) menuFace(dpi int) menuFonts {
 	ncm.Size = uint32(unsafe.Sizeof(ncm))
 	lf := logFont{Height: -toPx(12, dpi), Weight: 400}
 	copy(lf.FaceName[:], utf16z("Segoe UI"))
-	if r, _, _ := procSystemParametersInfoForDpi.Call(spiGetNonClientMetrics, uintptr(ncm.Size), uintptr(unsafe.Pointer(&ncm)), 0, uintptr(dpi)); r != 0 {
-		lf = ncm.MenuFont
+	if has(procSystemParametersInfoForDpi) {
+		if r, _, _ := procSystemParametersInfoForDpi.Call(spiGetNonClientMetrics, uintptr(ncm.Size), uintptr(unsafe.Pointer(&ncm)), 0, uintptr(dpi)); r != 0 {
+			lf = ncm.MenuFont
+		}
 	}
 	segoe := strings.EqualFold(string(utf16Decode(lf.FaceName[:])), "Segoe UI")
 	// winui tells whether the font is WinUI's own, in the optical size

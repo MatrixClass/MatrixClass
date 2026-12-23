@@ -235,6 +235,10 @@ func (b *Backend) mediaControls() uintptr {
 	}
 	smtc.failed = true
 	w := winrt()
+	// WinRT (combase.dll) is Windows 8 and later; the controls are optional.
+	if !has(w.createString) || !has(w.getActivationFactory) {
+		return 0
+	}
 	interop := activationFactory("Windows.Media.SystemMediaTransportControls", &w.iidInterop)
 	if interop == 0 {
 		return 0

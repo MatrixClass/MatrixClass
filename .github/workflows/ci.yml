@@ -62,10 +62,48 @@ jobs:
           go build -tags nexlab_nowebview -o "ci-out/${GOOS}-${GOARCH}/matrixclass-teacher${suffix}" ./cmd/teacher
           go build -tags nexlab_nowebview -o "ci-out/${GOOS}-${GOARCH}/matrixclass-student${suffix}" ./cmd/student
 
+  # The stock Go runtime requires Windows 10; this build uses the patched
+  # go-legacy-win7 toolchain so the binaries run on Windows 7 SP1 / 8.1.
+  # See docs/win7-8.1-port-notes.md.
+  build-win7:
+    name: build-win7
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install go-legacy-win7 (Go 1.27.3)
+        shell: bash
+        run: |
+          curl -fsSL -o /tmp/go-legacy-win7.tar.gz \
+            https://github.com/thongtech/go-legacy-win7/releases/download/v1.27.3-1/go-legacy-win7-1.27.3-1.linux_amd64.tar.gz
+          echo "069ceddac4917c528be492e560bb71bcf5c8ed5ff5d952ce1c8519e9b169228e  /tmp/go-legacy-win7.tar.gz" | sha256sum -c -
+          sudo tar -C /usr/local -xzf /tmp/go-legacy-win7.tar.gz
+          echo "/usr/local/go-legacy-win7/bin" >> "$GITHUB_PATH"
+          echo "GOROOT=/usr/local/go-legacy-win7" >> "$GITHUB_ENV"
+      - name: Build for Windows 7+
+        shell: bash
+        env:
+          GOOS: windows
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: 0
+        run: |
+          go version
+          mkdir -p "ci-out/win7-${GOARCH}"
+          go build -tags nexlab_nowebview -o "ci-out/win7-${GOARCH}/matrixclass-teacher.exe" ./cmd/teacher
+          go build -tags nexlab_nowebview -o "ci-out/win7-${GOARCH}/matrixclass-student.exe" ./cmd/student
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win7-${{ matrix.arch }}
+          path: ci-out/win7-${{ matrix.arch }}/*
+          if-no-files-found: error
+
   test-and-build:
     name: test-and-build
     if: always()
-    needs: [unit-test, build-targets]
+    needs: [unit-test, build-targets, build-win7]
     runs-on: ubuntu-latest
     steps:
       - name: Require all CI jobs to pass
