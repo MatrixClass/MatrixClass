@@ -478,6 +478,9 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 		// Resizing adds WS_THICKFRAME, which draws the Windows 7 Aero glass
 		// frame around a frameless window.
 		resizable := !updates.LegacyWindows()
+		if mode != ModeBar {
+			clearBarRegion(w)
+		}
 		switch mode {
 		case ModeLock:
 			w.SetAlwaysOnTop(true)
@@ -539,6 +542,7 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 			wa := mygo.Screen.PrimaryDisplay().WorkArea
 			if docked {
 				w.SetSize(740, 10)
+				roundBarRegion(w, 740, 10, 5)
 				curX, _ := w.Position()
 				if firstSync || prevMode != ModeBar {
 					curX = wa.X + (wa.Width-740)/2
@@ -556,6 +560,7 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 					h = 52
 				}
 				w.SetSize(740, h)
+				roundBarRegion(w, 740, h, 10)
 				if firstSync || prevMode != ModeBar {
 					a.positionBarTopCenter(w)
 				}
