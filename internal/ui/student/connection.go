@@ -65,6 +65,7 @@ func (a *App) showConnectionNotice() {
 				AlwaysOnTop:   true,
 				SkipTaskbar:   false,
 				DisableResize: true,
+				Frameless:     true,
 				Content:       ui.View(a.ConnectionNoticeView),
 			})
 			a.mu.Lock()
@@ -114,7 +115,9 @@ func (a *App) ConnectionNoticeView(c *ui.Context) {
 		if reason == "正在搜索同频道教师端…" {
 			title = "正在连接"
 		}
-		ui.Text(c, title).FontSize(18).Bold().TextColor(pal.Text)
+		ui.Row(c).FillWidth().DragWindow().Children(func() {
+			ui.Text(c, title).FontSize(18).Bold().TextColor(pal.Text)
+		})
 		if reason == "" {
 			reason = "正在重新连接教师端，请稍候…"
 		}

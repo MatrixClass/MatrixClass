@@ -61,7 +61,7 @@ func (a *App) ShowTeacherNotice(sender, text string) {
 				Height:        toastH,
 				X:             x,
 				Y:             y,
-				Frameless:     false,
+				Frameless:     true,
 				AlwaysOnTop:   true,
 				SkipTaskbar:   true,
 				DisableResize: true,
@@ -103,7 +103,7 @@ func (a *App) ToastView(c *ui.Context) {
 	pal := theme.GetPalette(dark)
 	c.SetTheme(theme.Theme(dark))
 	ui.Column(c).Fill().Background(pal.ChromeBar).Border(1, pal.Accent).Radius(4).Padding(10, 12).Gap(6).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).DragWindow().Children(func() {
 			ui.Badge(c, "课堂通知").Background(pal.Accent).TextColor(pal.AccentText)
 			ui.Text(c, sender).FontSize(12).Bold().TextColor(pal.Text).Grow(1).SingleLine()
 			if ui.Button(c, "关闭").Padding(2, 8).Clicked() {

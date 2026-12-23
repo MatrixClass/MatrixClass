@@ -126,6 +126,9 @@ func main() {
 			Frameless:     true,
 			Transparent:   true,
 			DisableShadow: true,
+			// Resizing adds WS_THICKFRAME, which on Windows 7 draws the Aero
+			// glass frame around the frameless bar.
+			DisableResize: true,
 			AlwaysOnTop:   true,
 			Content:       ui.View(app.View),
 		})

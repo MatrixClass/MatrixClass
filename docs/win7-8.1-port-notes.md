@@ -75,3 +75,4 @@
 - 本文档未含实机验证，第 2–3 步是真正的验收关口。
 - Win7 客户端的自动更新已按 OS 版本选择安装包（`internal/updates/legacy_windows.go` 用 `RtlGetNtVersionNumbers` 判断 major<10，`installer()` 走 `win7` 文件名）；教师端启动即查、学生端在「参数设置 → 检查更新」触发。Win7 VM（快照 post-scan-2026-12-20）实测 v1.1.4：两端更新窗均显示「当前版本暂未提供 Windows 7 / 8.1 安装包，请前往官网下载。」、无「下载并验证安装包」按钮，仅官网下载链接 + 稍后再说。
 - 签名覆盖：`internal/updatepkg/package_test.go` 的 `TestSignedWindows7Download` 覆盖 win7 文件名签名+下载；本机用 `tools/signupdates` 对含全部 windows/win7 产物的目录实签一次，`updates.json` 正确收录 3 个 win7 文件（teacher/student setup + zip）。
+- 学生端无边框窗口在 Win7 会露出 Aero 玻璃边框：无边框窗口带 `WS_THICKFRAME`（可调整大小）时 Win7 画出玻璃框，Win10 被 `frameBorder` 吃掉看不出来。改用库选项 `DisableResize: true`（不写 `SetResizable(true)`），Win7 实测悬浮条（收起/展开/课堂消息模式）、课堂消息提醒、连接状态窗均无 Aero 边框；悬浮条在所有模式下不再可调大小（Win10 同理）。

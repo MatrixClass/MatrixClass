@@ -17,7 +17,7 @@ func installer(role string, release Release) string {
 		return ""
 	}
 	platform := runtime.GOOS
-	if platform == "windows" && legacyWindows() {
+	if platform == "windows" && LegacyWindows() {
 		platform = "win7"
 	}
 	if platform == "linux" {
@@ -69,7 +69,7 @@ func (checker *Checker) Attach(ctx context.Context, parent *mygo.Window, role, v
 			session, cancel := context.WithCancel(ctx)
 			name := installer(role, release)
 			status := ""
-			if name == "" && publicKey != "" && legacyWindows() {
+			if name == "" && publicKey != "" && LegacyWindows() {
 				status = "当前版本暂未提供 Windows 7 / 8.1 安装包，请前往官网下载。"
 			}
 			panel := &updateWindow{ctx: session, checker: checker, role: role, version: version, release: release, name: name, status: status, source: NewSource(release.prefix)}

@@ -475,6 +475,9 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 	a.mu.Unlock()
 
 	if changed {
+		// Resizing adds WS_THICKFRAME, which draws the Windows 7 Aero glass
+		// frame around a frameless window.
+		resizable := !updates.LegacyWindows()
 		switch mode {
 		case ModeLock:
 			w.SetAlwaysOnTop(true)
@@ -486,7 +489,7 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 			w.SetAlwaysOnTop(true)
 			if bcastWin {
 				w.SetFullScreen(false)
-				w.SetResizable(true)
+				w.SetResizable(resizable)
 				w.SetMinimumSize(480, 320)
 				w.SetSize(720, 460)
 				w.Center()
@@ -497,7 +500,7 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 			w.SetFullScreen(!bcastWin)
 			w.SetClosable(true)
 			w.SetAlwaysOnTop(true)
-			w.SetResizable(true)
+			w.SetResizable(resizable)
 			w.SetMinimumSize(480, 320)
 			if bcastWin {
 				w.SetSize(720, 460)
@@ -507,7 +510,7 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 			w.SetFullScreen(false)
 			w.SetAlwaysOnTop(true)
 			w.SetClosable(true)
-			w.SetResizable(true)
+			w.SetResizable(resizable)
 			w.SetMinimumSize(380, 270)
 			w.SetSize(420, 310)
 			w.Center()
@@ -515,7 +518,7 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 			w.SetFullScreen(false)
 			w.SetAlwaysOnTop(true)
 			w.SetClosable(true)
-			w.SetResizable(true)
+			w.SetResizable(resizable)
 			w.SetMinimumSize(520, 380)
 			w.SetSize(640, 460)
 			w.Center()
@@ -523,7 +526,7 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 			w.SetFullScreen(false)
 			w.SetAlwaysOnTop(false)
 			w.SetClosable(true)
-			w.SetResizable(true)
+			w.SetResizable(resizable)
 			w.SetMinimumSize(460, 340)
 			w.SetSize(560, 420)
 			w.Center()
@@ -531,7 +534,7 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 			w.SetFullScreen(false)
 			w.SetAlwaysOnTop(true)
 			w.SetClosable(true)
-			w.SetResizable(true)
+			w.SetResizable(false)
 			w.SetMinimumSize(560, 8)
 			wa := mygo.Screen.PrimaryDisplay().WorkArea
 			if docked {

@@ -2,4 +2,4 @@
 
 package updates
 
-func legacyWindows() bool { return false }
+func LegacyWindows() bool { return false }
