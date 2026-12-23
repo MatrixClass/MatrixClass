@@ -51,6 +51,7 @@
 2. **Win8+ / Win10-only API 无守卫调用补洞**（这些调用在 Win7 上会因 LazyProc 找不到符号直接 panic）：
    - `third_party/mygo/internal/windows/menudraw.go`：`menuFace` 里 `SystemParametersInfoForDpi`（Win10 1607+）加 `has()` 守卫，缺失时沿用默认 Segoe UI 12 号菜单字体。
    - `third_party/mygo/internal/windows/nowplaying.go`：`mediaControls` 开头检查 `combase.dll` 的 `WindowsCreateString` / `RoGetActivationFactory` 是否可用（Win8+ 才有 WinRT），缺失则直接返回 0（无媒体控制，不影响其它功能）。
+3. **Release 增加 `build-windows-win7` job**（`.github/workflows/release.yml`）：windows-latest 上下载 `go-legacy-win7-1.27.3-1.windows_amd64.zip`（校验 sha256 `cb9c8e50…`），用其跑 `scripts/build-windows.ps1 -Architectures amd64` 输出到 `dist/win7`，收集时改名为 `matrixclass-win7-amd64.zip`、`matrixclass-{teacher,student}-win7-amd64-<ver>-setup.exe`，作为 `release-windows-win7` artifact 进 `publish`；发布说明表格加 Win7 行。与标准 `windows-amd64` 产物同名会冲突，故用 `win7` 命名区分。
 
 审查后确认已自带守卫/可安全降级的点：DPI（`GetDpiForWindow/System`、`GetDpiForMonitor`、`AdjustWindowRectExForDpi`、`GetSystemMetricsForDpi` 均有 `has()` 守卫）、DirectComposition（`Find()` 失败退避重试，普通窗口走 GDI 绘制路径）、`IDXGIOutput1::DuplicateOutput`（失败回退 GDI 抓屏）、`d3dcompiler_47.dll` 缺失时用预编译 shader（`shaders.go`）。
 
@@ -67,3 +68,4 @@
 - 补丁工具链是社区维护，非官方 Go；已知限制：race detector 不可用、CGO/FIPS 无保证（本项目 CGO_ENABLED=0，不受影响）。
 - Win7 无更新版（7600 无 SP1）只在 go-legacy-win7 声称支持；go-win7 要求 SP1+更新。目标机房机器建议至少 Win7 SP1。
 - 本文档未含实机验证，第 2–3 步是真正的验收关口。
+- Win7 客户端的自动更新按 `updatepkg.Filename` 只认 `matrixclass-<role>-windows-amd64-<ver>-setup.exe`（标准包），在新系统上才能启动；按 OS 版本选 `win7` 包尚未实现，Win7/8.1 机器目前需手动下载 `win7` 安装包更新。
