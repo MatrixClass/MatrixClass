@@ -108,12 +108,34 @@ jobs:
       - name: Build Windows packages
         shell: pwsh
         run: ./scripts/build-windows.ps1 -OutputDir dist/windows -Architectures amd64,arm64 -NsisPath $env:NSIS_EXE
+      - name: Install go-legacy-win7 (patched Go runtime for Windows 7/8.1)
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $zip = "$env:RUNNER_TEMP\go-legacy-win7.zip"
+          Invoke-WebRequest -Uri "https://github.com/thongtech/go-legacy-win7/releases/download/v1.27.3-1/go-legacy-win7-1.27.3-1.windows_amd64.zip" -OutFile $zip
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "cb9c8e505b6d0f2e11abb17698d8dcfcecf9ecec592a497c4ce27ad2e5db5666") { throw "go-legacy-win7 sha256 mismatch: $hash" }
+          Expand-Archive -LiteralPath $zip -DestinationPath "$env:RUNNER_TEMP\glw" -Force
+          $root = (Get-ChildItem "$env:RUNNER_TEMP\glw" -Recurse -Filter go.exe | Where-Object { $_.Directory.Name -eq 'bin' } | Select-Object -First 1).Directory.Parent.FullName
+          "$root\bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append -InputObject ("LEGACY_GO_BIN=$root\bin")
+      - name: Build Windows 7/8.1 packages (amd64)
+        shell: pwsh
+        run: |
+          $env:GOROOT = Split-Path $env:LEGACY_GO_BIN
+          $env:PATH = "$env:LEGACY_GO_BIN;$env:PATH"
+          go version
+          ./scripts/build-windows.ps1 -OutputDir dist/win7 -Architectures amd64 -NsisPath $env:NSIS_EXE -LegacyWindows
       - name: Collect artifacts
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path out | Out-Null
           Copy-Item dist/windows/matrixclass-windows-*.zip out/
           Copy-Item dist/windows/*-setup.exe out/
+          Copy-Item dist/win7/matrixclass-windows-amd64.zip out/matrixclass-win7-amd64.zip
+          Get-ChildItem dist/win7/*-setup.exe | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination ("out/" + $_.Name.Replace("-windows-", "-win7-"))
+          }
           Get-ChildItem out
       - uses: actions/upload-artifact@v4
         with:

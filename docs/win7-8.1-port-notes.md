@@ -47,7 +47,7 @@
 
 已提交的改动，未改 go.mod、未改 `go` 指令：
 
-1. **CI 构建矩阵包含 win7**（`.github/workflows/ci.yml`）：`build-targets` 的 matrix 里加了 `windows/amd64 + toolchain: legacy` 一项，该行跳过 setup-go、改装 `go-legacy-win7-1.27.3-1.linux_amd64.tar.gz`（校验 sha256 `069cedda…`）到 `/usr/local/go-legacy-win7`，产物 artifact 名 `win7-amd64`；其余目标沿用标准 Go。打包 job（`package-windows` / `package-linux` / `package-macos`）`needs: build-targets`，形成「二进制 → 安装包」两阶段。
+1. **CI 构建矩阵包含 win7**（`.github/workflows/ci.yml`）：`build-targets` 的 matrix 里加了 `windows/amd64 + toolchain: legacy` 一项，该行跳过 setup-go、改装 `go-legacy-win7-1.27.3-1.linux_amd64.tar.gz`（校验 sha256 `069cedda…`）到 `/usr/local/go-legacy-win7`，产物 artifact 名 `win7-amd64`；其余目标沿用标准 Go。打包 job（`package-windows` / `package-linux` / `package-macos`）`needs: build-targets`，形成「二进制 → 安装包」两阶段；`package-windows` 里额外用 go-legacy-win7 构建 win7 包，`installer-windows` 含 `matrixclass-{teacher,student}-win7-amd64-*-setup.exe` 与 `matrixclass-win7-amd64.zip`。
 2. **Win8+ / Win10-only API 无守卫调用补洞**（这些调用在 Win7 上会因 LazyProc 找不到符号直接 panic）：
    - `third_party/mygo/internal/windows/menudraw.go`：`menuFace` 里 `SystemParametersInfoForDpi`（Win10 1607+）加 `has()` 守卫，缺失时沿用默认 Segoe UI 12 号菜单字体。
    - `third_party/mygo/internal/windows/nowplaying.go`：`mediaControls` 开头检查 `combase.dll` 的 `WindowsCreateString` / `RoGetActivationFactory` 是否可用（Win8+ 才有 WinRT），缺失则直接返回 0（无媒体控制，不影响其它功能）。
