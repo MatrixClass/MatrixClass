@@ -52,6 +52,7 @@
    - `third_party/mygo/internal/windows/menudraw.go`：`menuFace` 里 `SystemParametersInfoForDpi`（Win10 1607+）加 `has()` 守卫，缺失时沿用默认 Segoe UI 12 号菜单字体。
    - `third_party/mygo/internal/windows/nowplaying.go`：`mediaControls` 开头检查 `combase.dll` 的 `WindowsCreateString` / `RoGetActivationFactory` 是否可用（Win8+ 才有 WinRT），缺失则直接返回 0（无媒体控制，不影响其它功能）。
 3. **Release 增加 `build-windows-win7` job**（`.github/workflows/release.yml`）：windows-latest 上下载 `go-legacy-win7-1.27.3-1.windows_amd64.zip`（校验 sha256 `cb9c8e50…`），用其跑 `scripts/build-windows.ps1 -Architectures amd64` 输出到 `dist/win7`，收集时改名为 `matrixclass-win7-amd64.zip`、`matrixclass-{teacher,student}-win7-amd64-<ver>-setup.exe`，作为 `release-windows-win7` artifact 进 `publish`；发布说明表格加 Win7 行。与标准 `windows-amd64` 产物同名会冲突，故用 `win7` 命名区分。
+4. **标准安装程序加 Windows 10 版本检查**（`packaging/windows/matrixclass-role.nsi` `.onInit` 用 WinVer.nsh `${AtLeastWin10}`，低于 Win10 弹框并 Abort）；`build-windows.ps1 -LegacyWindows` 给 win7 包传 `/DLEGACY_WINDOWS` 跳过该检查。本机用 NSIS 3.10 makensis 实测四种组合（teacher/student × 有无 `LEGACY_WINDOWS`）均可编译。
 
 审查后确认已自带守卫/可安全降级的点：DPI（`GetDpiForWindow/System`、`GetDpiForMonitor`、`AdjustWindowRectExForDpi`、`GetSystemMetricsForDpi` 均有 `has()` 守卫）、DirectComposition（`Find()` 失败退避重试，普通窗口走 GDI 绘制路径）、`IDXGIOutput1::DuplicateOutput`（失败回退 GDI 抓屏）、`d3dcompiler_47.dll` 缺失时用预编译 shader（`shaders.go`）。
 

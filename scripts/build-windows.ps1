@@ -16,7 +16,9 @@ param(
     [string[]]$Architectures = @("amd64", "arm64"),
     [string]$Version = "",
     [switch]$SkipPackage,
-    [string]$NsisPath = ""
+    [string]$NsisPath = "",
+    # Build the Windows 7/8.1 installer, which skips the Windows 10 check.
+    [switch]$LegacyWindows
 )
 
 . (Join-Path $PSScriptRoot "lib/common.ps1")
@@ -76,7 +78,9 @@ foreach ($arch in $Architectures) {
     New-ReleaseArchive -Output (Join-Path $outputPath "$stageName.zip") -BaseDir $outputPath -Entries @($stageName)
     foreach ($app in @("teacher", "student")) {
         $installer = Join-Path $outputPath "matrixclass-$app-windows-$arch-$Version-setup.exe"
-        & $nsis "/DAPP_VERSION=$Version" "/DAPP_ARCH=$arch" "/DAPP_ROLE=$app" "/DSTAGE_DIR=$stage" "/DOUT_FILE=$installer" (Join-Path $script:RepoRoot "packaging/windows/matrixclass-role.nsi")
+        $nsisArgs = @("/DAPP_VERSION=$Version", "/DAPP_ARCH=$arch", "/DAPP_ROLE=$app", "/DSTAGE_DIR=$stage", "/DOUT_FILE=$installer")
+        if ($LegacyWindows) { $nsisArgs += "/DLEGACY_WINDOWS" }
+        & $nsis @nsisArgs (Join-Path $script:RepoRoot "packaging/windows/matrixclass-role.nsi")
         if ($LASTEXITCODE -ne 0) { throw "NSIS installer build failed for windows/$arch/$app" }
         Write-Host "  installer $installer"
     }

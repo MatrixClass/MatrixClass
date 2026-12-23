@@ -138,7 +138,7 @@ jobs:
         shell: pwsh
         run: |
           go version
-          ./scripts/build-windows.ps1 -OutputDir dist/win7 -Architectures amd64 -Version $env:MATRIXCLASS_VERSION -NsisPath $env:NSIS_EXE
+          ./scripts/build-windows.ps1 -OutputDir dist/win7 -Architectures amd64 -Version $env:MATRIXCLASS_VERSION -NsisPath $env:NSIS_EXE -LegacyWindows
       - name: Collect artifacts
         shell: pwsh
         run: |

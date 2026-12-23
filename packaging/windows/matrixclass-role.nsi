@@ -3,6 +3,7 @@ ManifestDPIAware True
 RequestExecutionLevel admin
 !include LogicLib.nsh
 !include MUI2.nsh
+!include WinVer.nsh
 
 !ifndef APP_VERSION
   !define APP_VERSION "0.1.0"
@@ -65,6 +66,15 @@ VIAddVersionKey "CompanyName" "矩联电子教室 MatrixClass"
 VIAddVersionKey "FileDescription" "矩联电子教室 MatrixClass ${APP_LABEL}安装程序"
 VIAddVersionKey "FileVersion" "${APP_VERSION}"
 VIAddVersionKey "ProductVersion" "${APP_VERSION}"
+
+!ifndef LEGACY_WINDOWS
+Function .onInit
+  ${IfNot} ${AtLeastWin10}
+    MessageBox MB_ICONSTOP|MB_OK "本安装包需要 Windows 10 及以上。$\nWindows 7 / 8.1 请使用文件名带 win7 的安装包。"
+    Abort
+  ${EndIf}
+FunctionEnd
+!endif
 
 !if "${APP_ROLE}" == "student"
 Function .onInstSuccess
