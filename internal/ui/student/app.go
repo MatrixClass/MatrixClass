@@ -468,6 +468,12 @@ func (a *App) SetHandRaised(raised bool) {
 	}
 }
 
+// windowShowsInTaskbar: windowed broadcast and theatre are normal windows with
+// a taskbar button; every other mode and full screen stay out of the taskbar.
+func windowShowsInTaskbar(mode int, windowed bool) bool {
+	return (mode == ModeBroadcast || mode == ModeTheatre) && windowed
+}
+
 func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 	if w == nil {
 		return
@@ -497,8 +503,7 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 			clearBarRegion(w)
 		}
 
-		// Windowed broadcast is a normal window with a taskbar button; full screen is not.
-		w.SetSkipTaskbar(!(mode == ModeBroadcast && bcastWin))
+		w.SetSkipTaskbar(!windowShowsInTaskbar(mode, bcastWin))
 		switch mode {
 		case ModeLock:
 			w.SetAlwaysOnTop(true)

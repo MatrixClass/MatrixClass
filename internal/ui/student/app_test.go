@@ -759,3 +759,24 @@ func TestStudentUpdatesAreManualOnly(t *testing.T) {
 		t.Fatal("update source lost")
 	}
 }
+
+func TestStudentWindowTaskbarButtonOnlyForWindowedBroadcastAndTheatre(t *testing.T) {
+	cases := []struct {
+		mode     int
+		windowed bool
+		want     bool
+	}{
+		{ModeBar, true, false},
+		{ModeBroadcast, true, true},
+		{ModeBroadcast, false, false},
+		{ModeTheatre, true, true},
+		{ModeTheatre, false, false},
+		{ModeChat, true, false},
+		{ModeLock, true, false},
+	}
+	for _, tc := range cases {
+		if got := windowShowsInTaskbar(tc.mode, tc.windowed); got != tc.want {
+			t.Fatalf("windowShowsInTaskbar(%d, %v) = %v, want %v", tc.mode, tc.windowed, got, tc.want)
+		}
+	}
+}
