@@ -2,16 +2,21 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"nexlab/internal/control"
 	"nexlab/internal/core"
+	"nexlab/internal/exitpass"
 	"nexlab/internal/protocol"
 	"nexlab/internal/ui/student"
 )
@@ -178,5 +183,48 @@ func TestClassroomProxyPolicyAndRevoke(t *testing.T) {
 		if response.StatusCode != step.code {
 			t.Fatalf("%s: got %d", step.rule.Mode, response.StatusCode)
 		}
+	}
+}
+
+func TestRunUninstallPasswordCheckAcceptsOnlySaltedHash(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "student-exit-password")
+
+	t.Setenv(uninstallPasswordEnv, "classroom-2026")
+	if rc := runUninstallPasswordCheck(path); rc != 2 {
+		t.Fatalf("missing password file: got %d, want 2", rc)
+	}
+	if os.Getenv(uninstallPasswordEnv) != "" {
+		t.Fatal("verifier should clear the password variable from its environment")
+	}
+
+	hash, err := exitpass.HashPassword("classroom-2026")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(hash+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv(uninstallPasswordEnv, "classroom-2026")
+	if rc := runUninstallPasswordCheck(path); rc != 0 {
+		t.Fatalf("correct password: got %d, want 0", rc)
+	}
+	t.Setenv(uninstallPasswordEnv, "wrong-password")
+	if rc := runUninstallPasswordCheck(path); rc != 1 {
+		t.Fatalf("wrong password: got %d, want 1", rc)
+	}
+	t.Setenv(uninstallPasswordEnv, "")
+	if rc := runUninstallPasswordCheck(path); rc != 2 {
+		t.Fatalf("empty password: got %d, want 2", rc)
+	}
+
+	// A legacy unsalted SHA-256 digest must not authenticate the uninstaller.
+	sum := sha256.Sum256([]byte("classroom-2026"))
+	if err := os.WriteFile(path, []byte(hex.EncodeToString(sum[:])+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(uninstallPasswordEnv, "classroom-2026")
+	if rc := runUninstallPasswordCheck(path); rc != 3 {
+		t.Fatalf("legacy digest: got %d, want 3", rc)
 	}
 }

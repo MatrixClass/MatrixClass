@@ -4,6 +4,9 @@ RequestExecutionLevel admin
 !include LogicLib.nsh
 !include MUI2.nsh
 !include WinVer.nsh
+!if "${APP_ROLE}" == "student"
+  !include nsDialogs.nsh
+!endif
 
 !ifndef APP_VERSION
   !define APP_VERSION "0.1.0"
@@ -39,6 +42,12 @@ RequestExecutionLevel admin
   !define MUI_UNICON "${STAGE_DIR}\matrixclass-teacher.ico"
 !endif
 
+!if "${APP_ROLE}" == "student"
+  Var UninstallPasswordDialog
+  Var UninstallPasswordEdit
+  Var UninstallPasswordAttempts
+!endif
+
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -48,6 +57,9 @@ RequestExecutionLevel admin
   !define MUI_FINISHPAGE_RUN_TEXT "启动矩联电子教室教师端"
 !endif
 !insertmacro MUI_PAGE_FINISH
+!if "${APP_ROLE}" == "student"
+  UninstPage custom un.UninstallPasswordPage un.UninstallPasswordLeave
+!endif
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_UNPAGE_FINISH
@@ -81,16 +93,87 @@ Function .onInstSuccess
   Exec '"$INSTDIR\matrixclass-student.exe"'
 FunctionEnd
 
-Function un.onInit
-  IfFileExists "$INSTDIR\matrixclass-student.exe" 0 verify_failed
+; Uninstaller password page: asks for the student exit password before the
+; uninstaller can continue. Verification is delegated to the installed student
+; binary (salted PBKDF2 hash in %ProgramData%); the password travels through an
+; environment variable so it never appears in a process command line.
+Function un.UninstallPasswordPage
+  !insertmacro MUI_HEADER_TEXT "卸载验证" "请输入学生端退出密码后再继续卸载。"
+  nsDialogs::Create 1018
+  Pop $UninstallPasswordDialog
+  ${If} $UninstallPasswordDialog == error
+    Abort
+  ${EndIf}
+
+  ${NSD_CreateLabel} 0 0 100% 24u "为防止误卸载或被学生绕过，卸载学生端前需要输入退出密码（与退出学生端、进入参数设置所用密码相同）。"
+  Pop $0
+  ${NSD_CreatePassword} 0 30u 100% 12u ""
+  Pop $UninstallPasswordEdit
+  ${NSD_SetFocus} $UninstallPasswordEdit
+
+  nsDialogs::Show
+FunctionEnd
+
+Function un.UninstallPasswordLeave
+  ${NSD_GetText} $UninstallPasswordEdit $0
+  ${If} $0 == ""
+    MessageBox MB_ICONEXCLAMATION|MB_OK "请输入学生端退出密码。"
+    Abort
+  ${EndIf}
+
+  ; Fail closed: if the verifier binary is missing, refuse to uninstall.
+  IfFileExists "$INSTDIR\matrixclass-student.exe" 0 un_pwd_verifier_missing
+
+  System::Call 'kernel32::SetEnvironmentVariableW(w "MATRIXCLASS_UNINSTALL_PASSWORD", w "$0")i'
   ClearErrors
-  ExecWait '"$INSTDIR\matrixclass-student.exe" --verify-uninstall' $0
-  IfErrors verify_failed
-  StrCmp $0 "0" verify_ok
-verify_failed:
+  ExecWait '"$INSTDIR\matrixclass-student.exe" --verify-uninstall-password' $1
+  System::Call 'kernel32::SetEnvironmentVariableW(w "MATRIXCLASS_UNINSTALL_PASSWORD", p 0)i'
+  IfErrors un_pwd_verifier_missing
+  StrCmp $1 "0" un_pwd_accept
+  StrCmp $1 "3" un_pwd_legacy_hash
+
+  IntOp $UninstallPasswordAttempts $UninstallPasswordAttempts + 1
+  ${If} $UninstallPasswordAttempts >= 5
+    MessageBox MB_ICONSTOP|MB_OK "退出密码连续错误次数过多，已取消卸载。"
+    Quit
+  ${EndIf}
+  MessageBox MB_ICONSTOP|MB_OK "退出密码错误，请重新输入。"
+  Abort
+
+un_pwd_legacy_hash:
+  MessageBox MB_ICONSTOP|MB_OK "检测到旧版本未加盐的退出密码，无法用于卸载校验。请先启动一次学生端并输入退出密码完成升级，再重新卸载。"
+  Abort
+
+un_pwd_accept:
+  ${NSD_SetText} $UninstallPasswordEdit ""
+  Return
+
+un_pwd_verifier_missing:
   MessageBox MB_ICONSTOP|MB_OK "学生端退出密码验证失败或校验程序缺失，已取消卸载。"
   Abort
-verify_ok:
+FunctionEnd
+
+Function un.onInit
+  IfFileExists "$INSTDIR\matrixclass-student.exe" 0 un_pwd_init_missing
+  IfSilent un_pwd_silent_check
+  Return
+
+un_pwd_silent_check:
+  ; A silent uninstall cannot show the password page. It is only allowed when
+  ; the caller supplies the password in MATRIXCLASS_UNINSTALL_PASSWORD.
+  ClearErrors
+  ExecWait '"$INSTDIR\matrixclass-student.exe" --verify-uninstall-password' $0
+  IfErrors un_pwd_silent_failed
+  StrCmp $0 "0" un_pwd_init_ok
+un_pwd_silent_failed:
+  MessageBox MB_ICONSTOP|MB_OK "静默卸载需要先设置环境变量 MATRIXCLASS_UNINSTALL_PASSWORD 为正确的学生端退出密码，已取消卸载。" /SD IDOK
+  Abort
+
+un_pwd_init_missing:
+  MessageBox MB_ICONSTOP|MB_OK "学生端退出密码验证失败或校验程序缺失，已取消卸载。" /SD IDOK
+  Abort
+
+un_pwd_init_ok:
 FunctionEnd
 !endif
 

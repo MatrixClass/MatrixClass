@@ -24,6 +24,7 @@ var version = "0.1.0"
 func main() {
 	demoMode := flag.Bool("demo", false, "run student client with built-in demo data")
 	verifyUninstall := flag.Bool("verify-uninstall", false, "verify the student exit password for uninstall")
+	verifyUninstallPassword := flag.Bool("verify-uninstall-password", false, "internal: check the password supplied by the uninstaller password dialog")
 	storeExitPassword := flag.String("store-exit-password", "", "internal: store a hashed exit password from a temp file (elevated helper)")
 	clearExitPassword := flag.Bool("clear-exit-password", false, "internal: clear the stored exit password (elevated helper)")
 	channel := flag.String("channel", "1", "classroom numeric channel ID")
@@ -46,6 +47,9 @@ func main() {
 	}
 	if *verifyUninstall {
 		os.Exit(runUninstallPasswordVerification(exitpass.SecurePath(), filepath.Join(paths.DataDir, "student-exit-password.sha256")))
+	}
+	if *verifyUninstallPassword {
+		os.Exit(runUninstallPasswordCheck(exitpass.SecurePath()))
 	}
 	appLogger, loggerErr := logging.New(logging.Config{Dir: paths.LogDir, Role: "student"})
 	if loggerErr == nil {
@@ -186,6 +190,44 @@ func runExitPasswordMaintenance(legacyPath, hashFile string, clear bool) int {
 		return 1
 	}
 	return 0
+}
+
+// uninstallPasswordEnv is how the NSIS uninstaller hands the password typed
+// into its password page to the verifier. Using the environment keeps the
+// password out of the process command line (visible to other users/tools).
+const uninstallPasswordEnv = "MATRIXCLASS_UNINSTALL_PASSWORD"
+
+// runUninstallPasswordCheck verifies the password collected by the Windows
+// uninstaller's password dialog. Only the salted PBKDF2 hash in the protected
+// location is accepted: a legacy unsalted SHA-256 file is refused instead of
+// being verified, so an old downgraded hash cannot be used to bypass the gate.
+//
+// Exit codes: 0 accepted, 1 wrong password, 2 not configured/unreadable,
+// 3 legacy hash that must be upgraded from the student client first.
+func runUninstallPasswordCheck(securePath string) int {
+	raw := os.Getenv(uninstallPasswordEnv)
+	_ = os.Unsetenv(uninstallPasswordEnv)
+	if raw == "" {
+		log.Printf("uninstall password missing from %s", uninstallPasswordEnv)
+		return 2
+	}
+	store := exitpass.New(securePath, "")
+	hash, _, err := store.Load()
+	if err != nil {
+		log.Printf("load exit password hash: %v", err)
+		return 2
+	}
+	if !exitpass.IsSecureHash(hash) {
+		if exitpass.IsSupportedHash(hash) {
+			log.Printf("refusing uninstall: exit password hash is a legacy unsalted digest")
+			return 3
+		}
+		return 2
+	}
+	if ok, legacy := exitpass.Verify(hash, raw); ok && !legacy {
+		return 0
+	}
+	return 1
 }
 
 func runUninstallPasswordVerification(securePath, passwordPath string) int {
