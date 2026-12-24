@@ -207,14 +207,18 @@ type App struct {
 	collectingHomework bool
 
 	// Chat & Policy state
-	chatInput         string
-	policyMode        string
-	policyActive      bool
-	policyMu          sync.Mutex
-	policyRequest     string
-	policySequence    uint64
-	policySnapshot    core.PolicyRule
-	policyResults     map[string]string
+	chatInput      string
+	policyMode     string
+	policyActive   bool
+	policyMu       sync.Mutex
+	policyRequest  string
+	policySequence uint64
+	policySnapshot core.PolicyRule
+	policyResults  map[string]string
+	// noInternetIDs holds students individually blocked from the internet via
+	// the context menu ("禁止上网"). It is layered on top of policySnapshot
+	// whenever the class policy is published or replayed on registration.
+	noInternetIDs     map[string]bool
 	blockedAppsInput  string
 	allowedAppsInput  string
 	blockedSitesInput string

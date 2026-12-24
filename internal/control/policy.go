@@ -473,6 +473,10 @@ func CheckDomainAllowed(host string, rule core.PolicyRule) bool {
 	if norm == "" {
 		return false
 	}
+	// Per-student "禁止上网" blocks every domain regardless of the class rule.
+	if rule.BlockInternet {
+		return false
+	}
 	mode := strings.ToLower(strings.TrimSpace(rule.Mode))
 	switch mode {
 	case "", PolicyModeOff:

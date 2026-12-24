@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"testing"
 	"time"
 
@@ -291,5 +292,65 @@ func TestStudentDecodeBroadcastPayloadCarriesScreenIndex(t *testing.T) {
 	}
 	if second.ScreenIndex != 1 {
 		t.Fatalf("multi-screen payload ScreenIndex = %d, want 1", second.ScreenIndex)
+	}
+}
+
+// "禁止上网" must deny every domain through the local filter proxy and report
+// a platform-honest status: Windows also switches the system proxy (status
+// "blocked"), other platforms only run the local proxy ("blocked_proxy").
+func TestClassroomPolicyBlockInternet(t *testing.T) {
+	manager := control.NewManager(control.ManagerOptions{})
+	defer manager.Close()
+	runtime := &Runtime{Control: manager, DataDir: t.TempDir()}
+	addr, err := manager.StartDomainProxy("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) { writer.WriteHeader(http.StatusNoContent) })}
+	go server.Serve(upstream)
+	defer server.Close()
+	proxy := &url.URL{Scheme: "http", Host: addr}
+	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(proxy)}}
+	defer client.CloseIdleConnections()
+	get := func() int {
+		t.Helper()
+		response, err := client.Get("http://" + upstream.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		return response.StatusCode
+	}
+
+	want := "blocked_proxy"
+	if goruntime.GOOS == "windows" {
+		want = "blocked"
+	}
+	// The block wins even over an off-mode rule and an allow-listed domain.
+	got := runtime.applyClassroomPolicy(core.PolicyRule{Mode: "off", BlockInternet: true})
+	if got.Status != want {
+		t.Fatalf("block status = %q, want %q", got.Status, want)
+	}
+	if !manager.Policy().Rule().BlockInternet {
+		t.Fatal("BlockInternet not stored on the policy enforcer")
+	}
+	if code := get(); code != http.StatusForbidden {
+		t.Fatalf("blocked proxy status = %d, want 403", code)
+	}
+
+	// Allowing internet again restores the proxy state and passes traffic.
+	got = runtime.applyClassroomPolicy(core.PolicyRule{Mode: "off"})
+	if got.Status != "ok" {
+		t.Fatalf("unblock status = %q, want ok", got.Status)
+	}
+	if control.BlockProxyActive(runtime.DataDir) {
+		t.Fatal("unblock must clear the saved block-proxy state")
+	}
+	if code := get(); code != http.StatusNoContent {
+		t.Fatalf("unblocked proxy status = %d, want 204", code)
 	}
 }

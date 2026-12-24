@@ -209,6 +209,12 @@ type PolicyRule struct {
 	// (matrixclass-guard) to keep retrying slowly after the restart budget is
 	// exhausted instead of exiting. Older students ignore the field.
 	RestartOnGiveUp bool `json:"restart_on_give_up,omitempty"`
+	// BlockInternet is optional (default off): per-student "禁止上网" set from
+	// the teacher's student context menu. The student starts its local domain
+	// filter proxy in block-all mode and (Windows) points the system WinINET
+	// proxy at it, so browsers and other system-proxy clients lose internet
+	// access. Older students ignore the field.
+	BlockInternet bool `json:"block_internet,omitempty"`
 }
 
 type PowerAction string

@@ -601,6 +601,7 @@ func (a *App) buildSidePolicy(c *ui.Context, pal theme.Palette) {
 				ui.TextInput(c, &a.blockedSitesInput).Placeholder("例如：example.com, video.example.com")
 			}
 			ui.Text(c, "网站规则仅适用于已配置学生机代理 "+core.ClassroomProxyAddr+" 的浏览器（HTTP/HTTPS）。").FontSize(11).TextColor(pal.TextMuted)
+			ui.Text(c, "右键学生机可单独「禁止上网」：Windows 学生端会自动把系统代理切到本地过滤代理并在恢复时还原；其他系统仅本地代理生效。").FontSize(11).TextColor(pal.TextMuted)
 			ui.Text(c, "黑屏锁定提示语").FontSize(11).TextColor(pal.TextMuted)
 			ui.TextInput(c, &a.lockMessage)
 			ui.Checkbox(c, &a.restartOnGiveUp, "守护进程连续重启失败后继续慢速重试（需已安装学生端守护）")

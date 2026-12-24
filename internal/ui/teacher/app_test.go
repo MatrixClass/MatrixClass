@@ -1556,3 +1556,145 @@ func TestDisconnectLockPolicyOffByDefaultInStore(t *testing.T) {
 		t.Fatalf("teacher app defaults wrong: %v / %d", app.lockOnDisconnect, app.disconnectLockTimeoutSeconds())
 	}
 }
+
+// lastPolicyFor returns the most recent MsgPolicySync envelope that applies
+// to studentID (either broadcast or explicitly targeted at it).
+func lastPolicyFor(t *testing.T, tr *demo.Transport, id string) (core.PolicyRule, protocol.Envelope) {
+	t.Helper()
+	for i := len(tr.Broadcasts()) - 1; i >= 0; i-- {
+		env := tr.Broadcasts()[i]
+		if env.Type != protocol.MsgPolicySync {
+			continue
+		}
+		if len(env.TargetIDs) > 0 {
+			hit := false
+			for _, target := range env.TargetIDs {
+				if target == id {
+					hit = true
+					break
+				}
+			}
+			if !hit {
+				continue
+			}
+		}
+		var rule core.PolicyRule
+		if err := json.Unmarshal(env.Payload, &rule); err != nil {
+			t.Fatalf("decode policy payload: %v", err)
+		}
+		return rule, env
+	}
+	t.Fatalf("no MsgPolicySync envelope applies to %s", id)
+	return core.PolicyRule{}, protocol.Envelope{}
+}
+
+// Per-student "禁止上网" from the context menu must ride on top of the class
+// policy: only the blocked student's rule carries BlockInternet, reconnects
+// replay the flag, results map to honest labels, and revoking releases it.
+func TestPerStudentInternetBlockFollowsClassPolicy(t *testing.T) {
+	app, tr, cr, _ := newTestTeacherApp()
+	defer app.Close()
+	cr.UpsertStudent(core.StudentInfo{ID: "stu-a", MachineName: "PC-A", Status: core.StatusOnline})
+	cr.UpsertStudent(core.StudentInfo{ID: "stu-b", MachineName: "PC-B", Status: core.StatusOnline})
+
+	waitPolicies := func(n int) {
+		t.Helper()
+		waitForTeacherFileTasks(t, 2*time.Second, func() bool {
+			return countSent(tr, protocol.MsgPolicySync) >= n
+		})
+	}
+
+	app.blockedSitesInput = "example.com"
+	app.ApplyClassroomPolicy()
+	waitPolicies(1)
+	if rule, env := lastPolicyFor(t, tr, "stu-a"); rule.BlockInternet || len(env.TargetIDs) != 0 || len(rule.BlockedDomains) != 1 {
+		t.Fatalf("base policy must go to everyone without block: rule=%+v targets=%v", rule, env.TargetIDs)
+	}
+
+	// 只禁止 stu-b：基础规则只发给 stu-a，stu-b 只收到带 BlockInternet 的规则。
+	app.setInternetBlockTargets(true, []string{"stu-b"})
+	waitPolicies(3)
+	if !app.InternetBlockedFor("stu-b") || app.InternetBlockedFor("stu-a") {
+		t.Fatalf("unexpected block flags: a=%v b=%v", app.InternetBlockedFor("stu-a"), app.InternetBlockedFor("stu-b"))
+	}
+	blockedRule, blockedEnv := lastPolicyFor(t, tr, "stu-b")
+	if !blockedRule.BlockInternet || len(blockedRule.BlockedDomains) != 1 {
+		t.Fatalf("blocked student must keep class rule plus BlockInternet: %+v", blockedRule)
+	}
+	if len(blockedEnv.TargetIDs) != 1 || blockedEnv.TargetIDs[0] != "stu-b" {
+		t.Fatalf("blocked rule must target only stu-b: %v", blockedEnv.TargetIDs)
+	}
+	otherRule, otherEnv := lastPolicyFor(t, tr, "stu-a")
+	if otherRule.BlockInternet {
+		t.Fatalf("unblocked student must not receive BlockInternet: %+v", otherRule)
+	}
+	hasA, hasB := false, false
+	for _, target := range otherEnv.TargetIDs {
+		if target == "stu-a" {
+			hasA = true
+		}
+		if target == "stu-b" {
+			hasB = true
+		}
+	}
+	if !hasA || hasB {
+		t.Fatalf("base rule in a mixed class must target unblocked students only: %v", otherEnv.TargetIDs)
+	}
+
+	// 重连时按学籍合并禁网状态，且不能把锁屏带回去。
+	_, replay := app.PolicyForRegistration("stu-b")
+	if !replay.BlockInternet || replay.LockScreen || len(replay.BlockedDomains) != 1 {
+		t.Fatalf("reconnect rule lost block flag or leaked lock: %+v", replay)
+	}
+	_, replayA := app.PolicyForRegistration("stu-a")
+	if replayA.BlockInternet {
+		t.Fatalf("unblocked student must not be blocked on reconnect: %+v", replayA)
+	}
+
+	// 回执标签区分真正断网与仅本地代理。
+	app.policyMu.Lock()
+	request := app.policyRequest
+	app.policyMu.Unlock()
+	app.RecordPolicyResult("stu-b", request, core.PolicyResult{Status: "blocked"})
+	if got := app.policyResultLabel("stu-b"); got != "已禁止上网" {
+		t.Fatalf("blocked label = %q", got)
+	}
+	app.RecordPolicyResult("stu-b", request, core.PolicyResult{Status: "blocked_proxy"})
+	if got := app.policyResultLabel("stu-b"); got != "已禁网（仅代理）" {
+		t.Fatalf("proxy-only label = %q", got)
+	}
+	app.RecordPolicyResult("stu-a", request, core.PolicyResult{Status: "ok"})
+	if got := app.policyResultLabel("stu-a"); got != "已执行" {
+		t.Fatalf("unblocked label = %q", got)
+	}
+
+	// 再次下发班级策略时，禁网标记不能丢。
+	app.ApplyClassroomPolicy()
+	waitPolicies(5)
+	if rule, _ := lastPolicyFor(t, tr, "stu-b"); !rule.BlockInternet {
+		t.Fatalf("re-applying class policy dropped the block flag: %+v", rule)
+	}
+
+	// 允许上网：全部恢复时改回全班广播。
+	app.setInternetBlockTargets(false, []string{"stu-b"})
+	waitPolicies(6)
+	allowedRule, allowedEnv := lastPolicyFor(t, tr, "stu-b")
+	if allowedRule.BlockInternet || allowedRule.Mode != "blacklist" || len(allowedRule.BlockedDomains) != 1 {
+		t.Fatalf("allow internet did not restore base rule: %+v", allowedRule)
+	}
+	if len(allowedEnv.TargetIDs) != 0 {
+		t.Fatalf("with nobody blocked the rule should be broadcast: %v", allowedEnv.TargetIDs)
+	}
+
+	// 撤销管控策略同时释放禁网。
+	app.setInternetBlockTargets(true, []string{"stu-b"})
+	waitPolicies(8)
+	app.RevokeClassroomPolicy()
+	waitPolicies(9)
+	if app.InternetBlockedFor("stu-b") {
+		t.Fatal("revoking the class policy must clear per-student internet block")
+	}
+	if revoked, _ := lastPolicyFor(t, tr, "stu-b"); revoked.Mode != "off" || revoked.BlockInternet {
+		t.Fatalf("revoked rule still blocks internet: %+v", revoked)
+	}
+}

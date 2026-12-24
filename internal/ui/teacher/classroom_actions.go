@@ -396,6 +396,10 @@ func (a *App) ApplyClassroomPolicy() {
 
 func (a *App) RevokeClassroomPolicy() {
 	a.policyActive = false
+	// Revoking the class policy releases every per-student "禁止上网" flag too.
+	a.policyMu.Lock()
+	a.noInternetIDs = nil
+	a.policyMu.Unlock()
 	rule := core.PolicyRule{
 		Mode:        "off",
 		LockScreen:  a.ScreenLockAll(),
@@ -406,6 +410,45 @@ func (a *App) RevokeClassroomPolicy() {
 	a.savePersistedSettings()
 	a.publishPolicy(rule)
 	a.statusNote = "已请求撤销策略，逐台结果见管控策略"
+}
+
+// setInternetBlockTargets applies the per-student "禁止上网/允许上网" toggle
+// for targets and republishes the policy so students react immediately.
+// Without an active class policy a neutral "off" rule carries the flag.
+func (a *App) setInternetBlockTargets(blocked bool, targets []string) {
+	if len(targets) == 0 {
+		return
+	}
+	a.policyMu.Lock()
+	if a.noInternetIDs == nil {
+		a.noInternetIDs = make(map[string]bool)
+	}
+	for _, id := range targets {
+		if blocked {
+			a.noInternetIDs[id] = true
+		} else {
+			delete(a.noInternetIDs, id)
+		}
+	}
+	rule := a.policySnapshot
+	if a.policyRequest == "" {
+		rule = core.PolicyRule{Mode: "off"}
+	}
+	a.policyMu.Unlock()
+	a.publishPolicy(rule)
+	if blocked {
+		if len(targets) > 1 {
+			a.statusNote = fmt.Sprintf("已对选中的 %d 台学生禁止上网", len(targets))
+		} else {
+			a.statusNote = "已对目标学生禁止上网（网页访问由学生端过滤）"
+		}
+	} else {
+		if len(targets) > 1 {
+			a.statusNote = fmt.Sprintf("已恢复选中的 %d 台学生上网", len(targets))
+		} else {
+			a.statusNote = "已恢复目标学生上网"
+		}
+	}
 }
 
 func (a *App) ExecutePower(action core.PowerAction) {

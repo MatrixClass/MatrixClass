@@ -13,6 +13,7 @@ import (
 
 	"nexlab/internal/apppaths"
 	"nexlab/internal/autostart"
+	"nexlab/internal/control"
 	"nexlab/internal/exitpass"
 	"nexlab/internal/guard"
 	"nexlab/internal/logging"
@@ -67,6 +68,13 @@ func main() {
 	defer hbCancel()
 	guard.StartHeartbeat(hbCtx, guard.DefaultHeartbeatPath(paths.DataDir), guard.DefaultHeartbeatInterval)
 
+	// A student killed or crashed while "禁止上网" was active leaves the
+	// Windows system proxy pointing at our local filter. Put the original
+	// settings back at startup; if the teacher still wants the block, the
+	// policy (including BlockInternet) is re-applied on registration.
+	if err := control.RestoreBlockProxy(paths.DataDir); err != nil {
+		log.Printf("restore system proxy: %v", err)
+	}
 	log.Printf("student starting channel=%s id=%s", *channel, *studentID)
 	capabilities := platform.Detect()
 	log.Printf("platform capabilities: %s", capabilities.Summary())

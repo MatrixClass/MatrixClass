@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net"
 	"net/url"
 	"time"
 
+	"nexlab/internal/control"
 	"nexlab/internal/core"
 	"nexlab/internal/guard"
 	"nexlab/internal/protocol"
@@ -71,6 +73,33 @@ func (rt *Runtime) applyClassroomPolicy(rule core.PolicyRule) core.PolicyResult 
 		return core.PolicyResult{Status: "failed"}
 	}
 	rt.syncGuardConfig(rule)
+	// Per-student "禁止上网" from the teacher's context menu: the filter proxy
+	// refuses every domain, and on Windows the system proxy is pointed at it
+	// so browsers cannot bypass by ignoring the class rule.
+	if rule.BlockInternet {
+		if _, err := rt.Control.StartDomainProxy(core.ClassroomProxyAddr); err != nil {
+			return core.PolicyResult{Status: "proxy_unavailable"}
+		}
+		err := control.SetBlockProxy(rt.DataDir, core.ClassroomProxyAddr)
+		switch {
+		case err == nil:
+			return core.PolicyResult{Status: "blocked"}
+		case errors.Is(err, control.ErrProxyControlUnsupported):
+			// Only the local proxy is active (non-Windows); the teacher UI
+			// reports "已禁网（仅代理）" instead of claiming the machine is
+			// offline.
+			return core.PolicyResult{Status: "blocked_proxy"}
+		default:
+			log.Printf("block internet: set system proxy: %v", err)
+			return core.PolicyResult{Status: "failed"}
+		}
+	}
+	if control.BlockProxyActive(rt.DataDir) {
+		if err := control.RestoreBlockProxy(rt.DataDir); err != nil {
+			log.Printf("block internet: restore system proxy: %v", err)
+			return core.PolicyResult{Status: "failed"}
+		}
+	}
 	if rule.Mode != "off" && (len(rule.BlockedDomains) > 0 || rule.Mode == "whitelist" && len(rule.AllowedDomains) > 0) {
 		if _, err := rt.Control.StartDomainProxy(core.ClassroomProxyAddr); err != nil {
 			return core.PolicyResult{Status: "proxy_unavailable"}
