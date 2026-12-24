@@ -263,6 +263,11 @@ Section "Uninstall"
   nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM matrixclass-student.exe'
   Sleep 300
   nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM matrixclass-student.exe'
+  ; 卸载后不保留退出密码等 ProgramData 数据。
+  ReadEnvStr $0 "ProgramData"
+  StrCmp $0 "" 0 +2
+    StrCpy $0 "C:\ProgramData"
+  RMDir /r "$0\MatrixClass"
 !endif
   Delete "$DESKTOP\MatrixClass ${APP_LABEL}.lnk"
   Delete "$SMPROGRAMS\MatrixClass\MatrixClass ${APP_LABEL}.lnk"

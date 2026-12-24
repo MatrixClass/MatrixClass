@@ -70,6 +70,14 @@ func TestPackagingWindowsInstallsEmbeddedWatchdogService(t *testing.T) {
 	)
 }
 
+func TestPackagingWindowsUninstallDropsProgramData(t *testing.T) {
+	nsi := repoFile(t, "packaging/windows/matrixclass-role.nsi")
+	mustContain(t, "matrixclass-role.nsi", nsi,
+		`ReadEnvStr $0 "ProgramData"`,
+		`RMDir /r "$0\MatrixClass"`,
+	)
+}
+
 func TestPackagingLinuxHelperSupervises(t *testing.T) {
 	helper := repoFile(t, "packaging/linux/matrixclass-student-helper.sh")
 	mustContain(t, "matrixclass-student-helper.sh", helper,
