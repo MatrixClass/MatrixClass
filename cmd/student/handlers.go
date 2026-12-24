@@ -136,6 +136,11 @@ func (rt *Runtime) wireHandlers() {
 			rt.App.StartBroadcast(cfg.Mode == core.BroadcastWindowed)
 		case protocol.MsgBroadcastStop:
 			rt.App.StopBroadcast()
+		case protocol.MsgBroadcastStatus:
+			var h core.BroadcastHealth
+			if json.Unmarshal(env.Payload, &h) == nil {
+				rt.App.SetBroadcastHealth(h)
+			}
 		case protocol.MsgVoiceControl:
 			var req struct {
 				Enabled bool `json:"enabled"`

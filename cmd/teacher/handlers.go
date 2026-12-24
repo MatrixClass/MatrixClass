@@ -101,6 +101,13 @@ func (rt *Runtime) wireHandlers() {
 						_ = sess.SendEnvelope(bEnv)
 					}
 				}
+				if h := rt.App.BroadcastHealth(); h.Active {
+					if hEnv, err := protocol.NewEnvelope(protocol.MsgBroadcastStatus, rt.teacherID, h); err == nil {
+						hEnv.Channel = rt.channel
+						hEnv.Timestamp = time.Now().UnixMilli()
+						_ = sess.SendEnvelope(hEnv)
+					}
+				}
 				if state, ok := rt.App.CurrentTheatrePlayback(); ok {
 					if env, err := protocol.NewEnvelope(protocol.MsgTheatreControl, rt.teacherID, state); err == nil {
 						env.Channel = rt.channel

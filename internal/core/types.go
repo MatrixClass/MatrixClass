@@ -109,6 +109,17 @@ type BroadcastConfig struct {
 	SourceID     string        `json:"source_id"`
 }
 
+// BroadcastHealth is the teacher-side health of the screen broadcast. It is
+// reported to students so a failed capture/encode/send is visible instead of
+// silently showing a test pattern or a frozen last frame.
+type BroadcastHealth struct {
+	Active              bool   `json:"active"`
+	Healthy             bool   `json:"healthy"`
+	Message             string `json:"message,omitempty"`
+	ConsecutiveFailures int    `json:"consecutive_failures,omitempty"`
+	UpdatedAt           int64  `json:"updated_at,omitempty"`
+}
+
 type MonitorConfig struct {
 	TargetIDs []string `json:"target_ids"`
 	Width     int      `json:"width"`

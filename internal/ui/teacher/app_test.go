@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1369,5 +1370,83 @@ func TestTeacherUpdatePreference(t *testing.T) {
 	defer reopened.Close()
 	if reopened.autoCheck || reopened.updatePrefix != "https://gh-proxy.com/" {
 		t.Fatal("update preferences lost")
+	}
+}
+
+func TestBroadcastHealthTransitionsNotifyStudents(t *testing.T) {
+	app, tr, _, _ := newTestTeacherApp()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := app.Start(ctx); err != nil {
+		t.Fatalf("start app: %v", err)
+	}
+	defer app.Close()
+	app.ToggleBroadcast()
+	if h := app.BroadcastHealth(); !h.Active || !h.Healthy || h.Message != "等待首帧" {
+		t.Fatalf("unexpected initial broadcast health: %+v", h)
+	}
+
+	app.ReportBroadcastHealth(core.BroadcastHealth{Active: true, Healthy: false, Message: "屏幕采集失败：test"})
+	if h := app.BroadcastHealth(); h.Healthy || h.Message != "屏幕采集失败：test" {
+		t.Fatalf("unhealthy report was not recorded: %+v", h)
+	}
+	if !strings.Contains(app.statusNote, "屏幕广播异常") {
+		t.Fatalf("expected visible failure status note, got %q", app.statusNote)
+	}
+	countStatus := func() int {
+		n := 0
+		for _, env := range tr.Broadcasts() {
+			if env.Type == protocol.MsgBroadcastStatus {
+				n++
+			}
+		}
+		return n
+	}
+	deadline := time.Now().Add(time.Second)
+	for countStatus() != 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := countStatus(); got != 1 {
+		t.Fatalf("expected one status envelope for the failure, got %d", got)
+	}
+	// Repeating the same failure must not spam the control queue.
+	app.ReportBroadcastHealth(core.BroadcastHealth{Active: true, Healthy: false, Message: "屏幕采集失败：test"})
+	if got := countStatus(); got != 1 {
+		t.Fatalf("duplicate failure re-sent status: got %d", got)
+	}
+
+	app.ReportBroadcastHealth(core.BroadcastHealth{Active: true, Healthy: true, Message: "屏幕广播正常"})
+	if h := app.BroadcastHealth(); !h.Healthy {
+		t.Fatalf("recovery not recorded: %+v", h)
+	}
+	if !strings.Contains(app.statusNote, "恢复正常") {
+		t.Fatalf("expected recovery status note, got %q", app.statusNote)
+	}
+	deadline = time.Now().Add(time.Second)
+	for countStatus() != 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := countStatus(); got != 2 {
+		t.Fatalf("expected recovery status envelope, got %d total", got)
+	}
+	var last core.BroadcastHealth
+	bs := tr.Broadcasts()
+	for i := len(bs) - 1; i >= 0; i-- {
+		if bs[i].Type == protocol.MsgBroadcastStatus {
+			if err := json.Unmarshal(bs[i].Payload, &last); err != nil {
+				t.Fatalf("decode status payload: %v", err)
+			}
+			break
+		}
+	}
+	if !last.Active || !last.Healthy {
+		t.Fatalf("unexpected recovery payload: %+v", last)
+	}
+
+	app.ToggleBroadcast()
+	// A late report from the sender after stopping must be ignored.
+	app.ReportBroadcastHealth(core.BroadcastHealth{Active: true, Healthy: false, Message: "late failure"})
+	if h := app.BroadcastHealth(); h.Active || h.Healthy || h.Message != "" {
+		t.Fatalf("late report revived stopped broadcast health: %+v", h)
 	}
 }

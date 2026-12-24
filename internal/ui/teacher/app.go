@@ -237,6 +237,7 @@ type App struct {
 
 	// Lock-free snapshots for background media/transport goroutines
 	broadcastAudience     atomic.Pointer[[]string]
+	broadcastHealth       atomic.Pointer[core.BroadcastHealth]
 	theatreSnapshot       atomic.Pointer[theatrePlayback]
 	broadcastWindowedFlag atomic.Bool
 	voiceFlag             atomic.Bool

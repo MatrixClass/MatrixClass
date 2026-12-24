@@ -124,7 +124,8 @@ type dxgiDuplicator struct {
 }
 
 // ScreenCapturer captures the primary display via DXGI Desktop Duplication,
-// falling back automatically to GDI BitBlt and finally synthetic test frames.
+// falling back automatically to GDI BitBlt. Synthetic test frames are only
+// produced when CaptureOptions.ForceSynthetic is explicitly set.
 type ScreenCapturer struct {
 	mu             sync.Mutex
 	opts           CaptureOptions
@@ -189,6 +190,7 @@ func (c *ScreenCapturer) CaptureScreenScaled(maxW, maxH int, withNV12 bool) (*co
 	c.seq++
 	var w, h int
 	var err error
+	var dxgiErr, gdiErr error
 	c.lastChanged = true
 
 	if !c.dxgiDisabled && (c.dxgi != nil || time.Now().After(c.dxgiRetryAt)) {
@@ -201,6 +203,7 @@ func (c *ScreenCapturer) CaptureScreenScaled(maxW, maxH int, withNV12 bool) (*co
 			c.lastChanged = changed
 			return c.buildVideoFrameScaled(w, h, maxW, maxH, withNV12), nil
 		}
+		dxgiErr = err
 		if errors.Is(err, errDXGIWaitTimeoutNoCache) {
 			if gW, gH, gErr := c.captureGDI(); gErr == nil && gW > 0 && gH > 0 {
 				c.backend = CaptureBackendDXGI
@@ -208,6 +211,8 @@ func (c *ScreenCapturer) CaptureScreenScaled(maxW, maxH int, withNV12 bool) (*co
 				c.hasCachedFrame = true
 				c.lastChanged = true
 				return c.buildVideoFrameScaled(gW, gH, maxW, maxH, withNV12), nil
+			} else if gErr != nil {
+				gdiErr = gErr
 			}
 		}
 		if errors.Is(err, errDXGIAccessLost) || errors.Is(err, errDXGIInvalidCall) {
@@ -221,6 +226,9 @@ func (c *ScreenCapturer) CaptureScreenScaled(maxW, maxH int, withNV12 bool) (*co
 					c.lastChanged = changed
 					return c.buildVideoFrameScaled(w, h, maxW, maxH, withNV12), nil
 				}
+				dxgiErr = err
+			} else {
+				dxgiErr = initErr
 			}
 		}
 		c.releaseDXGI()
@@ -249,9 +257,30 @@ func (c *ScreenCapturer) CaptureScreenScaled(maxW, maxH int, withNV12 bool) (*co
 			c.hasCachedFrame = true
 			return c.buildVideoFrameScaled(w, h, maxW, maxH, withNV12), nil
 		}
+		if err != nil {
+			gdiErr = err
+		}
 		if c.opts.ForceSynthetic {
 			c.gdiDisabled = true
 		}
+	}
+
+	if !c.opts.ForceSynthetic {
+		// Never substitute a generated test pattern for a real failed
+		// capture: doing so would broadcast a fake screen to students while
+		// hiding the failure. Only ForceSynthetic (tests/demo) may use one.
+		c.backend = CaptureBackendUnavailable
+		c.hasCachedFrame = false
+		if dxgiErr == nil && gdiErr == nil {
+			return nil, errors.New("media: screen capture failed")
+		}
+		if dxgiErr == nil {
+			return nil, fmt.Errorf("media: screen capture failed: gdi: %v", gdiErr)
+		}
+		if gdiErr == nil {
+			return nil, fmt.Errorf("media: screen capture failed: dxgi: %v", dxgiErr)
+		}
+		return nil, fmt.Errorf("media: screen capture failed: dxgi: %v; gdi: %v", dxgiErr, gdiErr)
 	}
 
 	c.backend = CaptureBackendSynthetic

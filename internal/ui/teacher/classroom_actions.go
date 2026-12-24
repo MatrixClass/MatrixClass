@@ -23,11 +23,13 @@ func (a *App) applyBroadcastState() {
 			a.broadcastAudience.Store(&targets)
 		}
 		cfg := a.CurrentBroadcastConfig()
+		a.setBroadcastHealth(core.BroadcastHealth{Active: true, Healthy: true, Message: "等待首帧", UpdatedAt: time.Now().UnixMilli()})
 		a.activeModeLabel = "屏幕广播"
 		a.statusNote = fmt.Sprintf("正在向全班广播教师屏幕 (%s)", cfg.Mode)
 		a.sendControlEnvelope(protocol.MsgBroadcastStart, cfg, targets)
 	} else {
 		a.broadcastAudience.Store(nil)
+		a.setBroadcastHealth(core.BroadcastHealth{})
 		a.activeModeLabel = "待机监听"
 		a.statusNote = "已停止屏幕广播"
 		a.sendControlEnvelope(protocol.MsgBroadcastStop, nil, targets)

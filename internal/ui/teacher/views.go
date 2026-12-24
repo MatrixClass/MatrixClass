@@ -554,6 +554,19 @@ func (a *App) buildStatusBar(c *ui.Context, pal theme.Palette) {
 		ui.Text(c, fmt.Sprintf("已签到: %d", checkedIn)).FontSize(11).TextColor(pal.StatusBarText)
 		ui.Text(c, fmt.Sprintf("频道: %s", a.channel)).FontSize(11).TextColor(pal.StatusBarText)
 		ui.Text(c, fmt.Sprintf("当前模式: %s", a.activeModeLabel)).FontSize(11).Bold().TextColor(pal.Accent)
+		if a.Broadcasting() {
+			if h := a.BroadcastHealth(); !h.Healthy {
+				label := "广播异常"
+				if h.Message != "" && h.Message != "等待首帧" {
+					label = "广播异常: " + h.Message
+				}
+				ui.Text(c, label).FontSize(11).Bold().TextColor(pal.Danger)
+			} else if h.Message == "等待首帧" {
+				ui.Text(c, "广播启动中").FontSize(11).TextColor(pal.TextMuted)
+			} else {
+				ui.Text(c, "广播正常").FontSize(11).TextColor(pal.Success)
+			}
+		}
 		ui.Spacer(c)
 		ui.Text(c, a.statusNote).FontSize(11).TextColor(pal.TextMuted).SingleLine()
 		ui.Text(c, fmt.Sprintf("会话:%d | Tx:%dKB/s | 丢包:%.2f%%",

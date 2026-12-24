@@ -77,6 +77,8 @@ func (a *App) applyVideoFrameLocked(frame *core.VideoFrame) {
 func (a *App) StopBroadcast() {
 	a.mu.Lock()
 	a.broadcastActive = false
+	a.broadcastWatchSeq++
+	a.broadcastHealth = core.BroadcastHealth{}
 	a.mu.Unlock()
 	a.ShowFloatingBar()
 }
@@ -85,15 +87,56 @@ func (a *App) StartBroadcast(windowed bool) {
 	a.mu.Lock()
 	a.broadcastWindow = windowed
 	a.broadcastActive = true
+	a.broadcastHealth = core.BroadcastHealth{}
+	a.lastFrameAt = time.Now()
+	a.broadcastWatchSeq++
+	watchSeq := a.broadcastWatchSeq
 	a.mode = ModeBroadcast
 	a.statusNote = "正在接收教师端屏幕广播"
 	w := a.win
 	a.mu.Unlock()
+	go a.watchBroadcastStaleness(watchSeq)
 	if w != nil {
 		w.Update(func() {
 			a.syncWindowOnMain(w, true, true)
 		})
 	}
+}
+
+// broadcastStaleAfter is how long the student may go without a decoded
+// broadcast frame before showing a local "signal stalled" warning.
+const broadcastStaleAfter = 3 * time.Second
+
+func (a *App) watchBroadcastStaleness(seq uint64) {
+	ticker := time.NewTicker(broadcastStaleAfter / 3)
+	defer ticker.Stop()
+	wasStale := false
+	for range ticker.C {
+		a.mu.Lock()
+		if !a.broadcastActive || a.broadcastWatchSeq != seq || a.mode != ModeBroadcast {
+			a.mu.Unlock()
+			return
+		}
+		last := a.lastFrameAt
+		a.mu.Unlock()
+		stale := !last.IsZero() && time.Since(last) > broadcastStaleAfter
+		if stale != wasStale {
+			wasStale = stale
+			a.Invalidate()
+		}
+	}
+}
+
+// SetBroadcastHealth records the teacher's broadcast health snapshot.
+func (a *App) SetBroadcastHealth(h core.BroadcastHealth) {
+	a.mu.Lock()
+	if !h.Active {
+		a.broadcastHealth = core.BroadcastHealth{}
+	} else {
+		a.broadcastHealth = h
+	}
+	a.mu.Unlock()
+	a.Invalidate()
 }
 
 // StartTheatre switches the student viewer to the teacher's synchronized video.
@@ -102,6 +145,9 @@ func (a *App) StartBroadcast(windowed bool) {
 func (a *App) StartTheatre(windowed bool) {
 	a.mu.Lock()
 	a.broadcastWindow = windowed
+	a.broadcastActive = false
+	a.broadcastWatchSeq++
+	a.broadcastHealth = core.BroadcastHealth{}
 	a.mode = ModeTheatre
 	a.statusNote = "正在接收网络影院视频"
 	w := a.win
@@ -191,6 +237,13 @@ func (a *App) SetBroadcastWindowed(windowed bool) {
 }
 
 func (a *App) buildBroadcastView(c *ui.Context, pal theme.Palette) {
+	a.mu.Lock()
+	viewMode := a.mode
+	broadcastActive := a.broadcastActive
+	health := a.broadcastHealth
+	lastFrame := a.lastFrameAt
+	a.mu.Unlock()
+	stale := viewMode == ModeBroadcast && broadcastActive && !lastFrame.IsZero() && time.Since(lastFrame) > broadcastStaleAfter
 	ui.Column(c).Fill().Background(pal.TheatreBg).Children(func() {
 		ui.Row(c).FillWidth().Padding(6, 12).Background(pal.ChromeBar).AlignItems(ui.Center).Gap(8).DragWindow().Children(func() {
 			a.mu.Lock()
@@ -229,6 +282,14 @@ func (a *App) buildBroadcastView(c *ui.Context, pal theme.Palette) {
 		})
 
 		ui.Column(c).Grow(1).FillWidth().Center().Padding(12).Children(func() {
+			if viewMode == ModeBroadcast && broadcastActive && !health.Healthy && health.Message != "" && health.Message != "等待首帧" {
+				ui.Badge(c, "教师端告警："+health.Message).Padding(4, 10).Radius(3).
+					Background(ui.Hex("#5A1F1F")).TextColor(ui.Hex("#FFD7D5")).FontSize(12)
+			}
+			if stale {
+				ui.Badge(c, "超过 3 秒未收到教师端画面，信号可能中断，请检查课堂网络或等待教师端恢复").
+					Padding(4, 10).Radius(3).Background(ui.Hex("#5A1F1F")).TextColor(ui.Hex("#FFD7D5")).FontSize(12)
+			}
 			a.mu.Lock()
 			mode := a.mode
 			player := a.theatrePlayer

@@ -797,3 +797,45 @@ func TestStudentTheatreStateBeforeWindowIsKept(t *testing.T) {
 		t.Fatalf("expected the state to wait for the window, got %+v", pending)
 	}
 }
+
+func TestStudentBroadcastWarningsAndStaleSignal(t *testing.T) {
+	app := newTestStudentApp()
+	app.StartBroadcast(false)
+	defer app.StopBroadcast()
+
+	app.SetBroadcastHealth(core.BroadcastHealth{Active: true, Healthy: false, Message: "屏幕采集失败：test"})
+	tester := ui.NewTester(app.View, 720, 420)
+	tester.Frame()
+	if !tester.HasText("教师端告警：屏幕采集失败：test") {
+		t.Fatal("expected teacher broadcast failure banner on student view")
+	}
+	if tester.HasText("超过 3 秒未收到教师端画面") {
+		t.Fatal("fresh broadcast should not show local stale warning yet")
+	}
+
+	app.mu.Lock()
+	app.lastFrameAt = time.Now().Add(-4 * time.Second)
+	app.mu.Unlock()
+	tester.Frame()
+	if !tester.HasText("超过 3 秒未收到教师端画面，信号可能中断，请检查课堂网络或等待教师端恢复") {
+		t.Fatal("expected local stale-signal warning after missing frames")
+	}
+
+	app.SetBroadcastHealth(core.BroadcastHealth{Active: true, Healthy: true, Message: "屏幕广播正常"})
+	app.UpdateVideoFrame(&core.VideoFrame{Width: 2, Height: 2, Data: make([]byte, 16)})
+	tester.Frame()
+	if tester.HasText("教师端告警：屏幕采集失败：test") || tester.HasText("超过 3 秒未收到教师端画面") {
+		t.Fatal("warnings should clear after healthy status and a fresh frame")
+	}
+	if !tester.HasText("等待教师端屏幕") && !tester.HasText("屏幕广播") {
+		// Incoming frame makes a bitmap visible; only ensure the broadcast page still renders.
+		if !tester.HasText("窗口模式") && !tester.HasText("全屏演示") {
+			t.Fatal("broadcast page no longer rendered")
+		}
+	}
+
+	app.StopBroadcast()
+	if h := app.broadcastHealth; h.Active || h.Message != "" {
+		t.Fatalf("broadcast health not cleared on stop: %+v", h)
+	}
+}

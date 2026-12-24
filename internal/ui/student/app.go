@@ -150,18 +150,20 @@ type App struct {
 	lastWinDocked    bool
 	winSyncedOnce    bool
 
-	videoBitmap      *ui.Bitmap
-	broadcastActive  bool
-	theatrePlayer    *ui.VideoPlayer
-	theatreMedia     string
-	theatreStreamURL string
-	theatrePlaying   bool
-	theatreError     string
-	theatreStarted   time.Time
-	theatrePending   *core.TheatreState
-	lastFrameAt      time.Time
-	pendingFrame     *core.VideoFrame
-	frameScheduled   atomic.Bool
+	videoBitmap       *ui.Bitmap
+	broadcastActive   bool
+	theatrePlayer     *ui.VideoPlayer
+	theatreMedia      string
+	theatreStreamURL  string
+	theatrePlaying    bool
+	theatreError      string
+	theatreStarted    time.Time
+	theatrePending    *core.TheatreState
+	lastFrameAt       time.Time
+	broadcastHealth   core.BroadcastHealth
+	broadcastWatchSeq uint64
+	pendingFrame      *core.VideoFrame
+	frameScheduled    atomic.Bool
 
 	activePaper       *core.ExamPaper
 	examAnswers       map[string]string

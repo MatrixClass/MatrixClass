@@ -82,10 +82,11 @@ const (
 	MsgPolicyResult         MsgType = 66
 	MsgBroadcastRefresh     MsgType = 67
 
-	MsgExamPublish MsgType = 60
-	MsgExamAnswer  MsgType = 61
-	MsgExamResult  MsgType = 62
-	MsgExamReopen  MsgType = 68
+	MsgExamPublish     MsgType = 60
+	MsgExamAnswer      MsgType = 61
+	MsgExamResult      MsgType = 62
+	MsgExamReopen      MsgType = 68
+	MsgBroadcastStatus MsgType = 69
 )
 
 var (
