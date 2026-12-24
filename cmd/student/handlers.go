@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"nexlab/internal/core"
+	"nexlab/internal/guard"
 	"nexlab/internal/protocol"
 	"nexlab/internal/remoteexec"
 	"nexlab/internal/transport"
@@ -69,6 +70,7 @@ func (rt *Runtime) applyClassroomPolicy(rule core.PolicyRule) core.PolicyResult 
 	if err := rt.Control.ApplyPolicy(rule); err != nil {
 		return core.PolicyResult{Status: "failed"}
 	}
+	rt.syncGuardConfig(rule)
 	if rule.Mode != "off" && (len(rule.BlockedDomains) > 0 || rule.Mode == "whitelist" && len(rule.AllowedDomains) > 0) {
 		if _, err := rt.Control.StartDomainProxy(core.ClassroomProxyAddr); err != nil {
 			return core.PolicyResult{Status: "proxy_unavailable"}
@@ -76,6 +78,21 @@ func (rt *Runtime) applyClassroomPolicy(rule core.PolicyRule) core.PolicyResult 
 		return core.PolicyResult{Status: "proxy"}
 	}
 	return core.PolicyResult{Status: "ok"}
+}
+
+// syncGuardConfig 把教师下发的守护选项写入 guard/config.json，供
+// matrixclass-guard 判定重启策略时读取（运行中也会重新读取该文件）。
+// 其它本机已配置的字段（如 reboot_on_give_up）原样保留。
+func (rt *Runtime) syncGuardConfig(rule core.PolicyRule) {
+	if rt.DataDir == "" {
+		return
+	}
+	path := guard.DefaultConfigPath(rt.DataDir)
+	cfg := guard.LoadFileConfig(path)
+	cfg.RestartOnGiveUp = rule.RestartOnGiveUp
+	if err := guard.SaveFileConfig(path, cfg); err != nil {
+		log.Printf("guard config: %v", err)
+	}
 }
 
 func (rt *Runtime) wireHandlers() {

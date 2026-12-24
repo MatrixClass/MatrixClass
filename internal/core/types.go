@@ -205,6 +205,10 @@ type PolicyRule struct {
 	// Authenticode signature (Windows). Older students ignore the field, so
 	// the rule still works for them as a plain path/name whitelist.
 	VerifySignatures bool `json:"verify_signatures,omitempty"`
+	// RestartOnGiveUp is optional (default off): tells the student watchdog
+	// (matrixclass-guard) to keep retrying slowly after the restart budget is
+	// exhausted instead of exiting. Older students ignore the field.
+	RestartOnGiveUp bool `json:"restart_on_give_up,omitempty"`
 }
 
 type PowerAction string

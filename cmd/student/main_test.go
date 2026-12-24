@@ -17,6 +17,7 @@ import (
 	"nexlab/internal/control"
 	"nexlab/internal/core"
 	"nexlab/internal/exitpass"
+	"nexlab/internal/guard"
 	"nexlab/internal/media"
 	"nexlab/internal/protocol"
 	"nexlab/internal/ui/student"
@@ -184,6 +185,34 @@ func TestClassroomProxyPolicyAndRevoke(t *testing.T) {
 		if response.StatusCode != step.code {
 			t.Fatalf("%s: got %d", step.rule.Mode, response.StatusCode)
 		}
+	}
+}
+
+func TestClassroomPolicySyncsGuardConfig(t *testing.T) {
+	dir := t.TempDir()
+	manager := control.NewManager(control.ManagerOptions{})
+	defer manager.Close()
+	runtime := &Runtime{Control: manager, DataDir: dir}
+	path := guard.DefaultConfigPath(dir)
+	// Pre-existing administrator settings must survive a policy sync.
+	if err := guard.SaveFileConfig(path, guard.FileConfig{RebootOnGiveUp: true, MaxRestarts: 4}); err != nil {
+		t.Fatal(err)
+	}
+	if got := runtime.applyClassroomPolicy(core.PolicyRule{Mode: "off", RestartOnGiveUp: true}); got.Status != "ok" {
+		t.Fatalf("unexpected result: %+v", got)
+	}
+	cfg := guard.LoadFileConfig(path)
+	if !cfg.RestartOnGiveUp {
+		t.Fatal("restart_on_give_up=true was not written to guard config")
+	}
+	if !cfg.RebootOnGiveUp || cfg.MaxRestarts != 4 {
+		t.Fatalf("unrelated guard config fields were lost: %+v", cfg)
+	}
+	if got := runtime.applyClassroomPolicy(core.PolicyRule{Mode: "off", RestartOnGiveUp: false}); got.Status != "ok" {
+		t.Fatalf("unexpected result: %+v", got)
+	}
+	if cfg := guard.LoadFileConfig(path); cfg.RestartOnGiveUp {
+		t.Fatal("restart_on_give_up=false was not written to guard config")
 	}
 }
 

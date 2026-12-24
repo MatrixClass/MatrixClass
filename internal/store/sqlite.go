@@ -43,6 +43,9 @@ type TeacherSettings struct {
 	LockOnDisconnectAfter int
 	// VerifySignatures requires whitelisted processes to be Authenticode-signed.
 	VerifySignatures bool
+	// RestartOnGiveUp tells the student watchdog (matrixclass-guard) to keep
+	// retrying slowly instead of exiting once the restart budget is spent.
+	RestartOnGiveUp bool
 }
 
 // Store provides SQLite-backed persistence for the Teacher Console.
@@ -114,6 +117,7 @@ CREATE TABLE IF NOT EXISTS teacher_settings (
 	lock_on_disconnect INTEGER NOT NULL DEFAULT 0,
 	lock_on_disconnect_after INTEGER NOT NULL DEFAULT 10,
 	verify_signatures INTEGER NOT NULL DEFAULT 0,
+	restart_on_give_up INTEGER NOT NULL DEFAULT 0,
 	updated_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS channel_history (
@@ -177,6 +181,7 @@ CREATE TABLE IF NOT EXISTS exam_submissions (
 		"lock_on_disconnect":       "INTEGER NOT NULL DEFAULT 0",
 		"lock_on_disconnect_after": "INTEGER NOT NULL DEFAULT 10",
 		"verify_signatures":        "INTEGER NOT NULL DEFAULT 0",
+		"restart_on_give_up":       "INTEGER NOT NULL DEFAULT 0",
 	} {
 		var exists int
 		if err := s.db.QueryRow(`SELECT count(*) FROM pragma_table_info('teacher_settings') WHERE name=?`, column).Scan(&exists); err != nil {
@@ -204,16 +209,16 @@ func (s *Store) LoadSettings() (TeacherSettings, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out TeacherSettings
-	var useMcast, dark, spkMuted, micMuted, lockOnDisconnect, verifySignatures int
+	var useMcast, dark, spkMuted, micMuted, lockOnDisconnect, verifySignatures, restartOnGiveUp int
 	row := s.db.QueryRow(`SELECT channel, auth_username, auth_password_hash, use_multicast, dark, collect_save_dir, monitor_fps, monitor_qual,
 		speaker_volume, mic_volume, speaker_muted, mic_muted, policy_mode, blocked_apps, allowed_apps, blocked_sites, lock_message, fingerprint_enabled, disable_update_check, update_prefix,
-		lock_on_disconnect, lock_on_disconnect_after, verify_signatures
+		lock_on_disconnect, lock_on_disconnect_after, verify_signatures, restart_on_give_up
 		FROM teacher_settings WHERE id = 1`)
 	err := row.Scan(
 		&out.Channel, &out.AuthUsername, &out.AuthPasswordHash, &useMcast, &dark, &out.CollectSaveDir, &out.MonitorFPS, &out.MonitorQual,
 		&out.SpeakerVolume, &out.MicVolume, &spkMuted, &micMuted,
 		&out.PolicyMode, &out.BlockedApps, &out.AllowedApps, &out.BlockedSites, &out.LockMessage, &out.FingerprintEnabled, &out.DisableUpdateCheck, &out.UpdatePrefix,
-		&lockOnDisconnect, &out.LockOnDisconnectAfter, &verifySignatures,
+		&lockOnDisconnect, &out.LockOnDisconnectAfter, &verifySignatures, &restartOnGiveUp,
 	)
 	if err == sql.ErrNoRows {
 		return out, false, nil
@@ -227,6 +232,7 @@ func (s *Store) LoadSettings() (TeacherSettings, bool, error) {
 	out.MicMuted = micMuted != 0
 	out.LockOnDisconnect = lockOnDisconnect != 0
 	out.VerifySignatures = verifySignatures != 0
+	out.RestartOnGiveUp = restartOnGiveUp != 0
 	if out.LockOnDisconnectAfter <= 0 {
 		out.LockOnDisconnectAfter = 10
 	}
@@ -243,8 +249,8 @@ func (s *Store) SaveSettings(cfg TeacherSettings) error {
 		id, channel, auth_username, auth_password_hash, use_multicast, dark, collect_save_dir, monitor_fps, monitor_qual,
 		speaker_volume, mic_volume, speaker_muted, mic_muted,
 		policy_mode, blocked_apps, allowed_apps, blocked_sites, lock_message, fingerprint_enabled, disable_update_check, update_prefix,
-		lock_on_disconnect, lock_on_disconnect_after, verify_signatures, updated_at
-	) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		lock_on_disconnect, lock_on_disconnect_after, verify_signatures, restart_on_give_up, updated_at
+	) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(id) DO UPDATE SET
 		channel=excluded.channel,
 		auth_username=excluded.auth_username,
@@ -269,13 +275,14 @@ func (s *Store) SaveSettings(cfg TeacherSettings) error {
 		lock_on_disconnect=excluded.lock_on_disconnect,
 		lock_on_disconnect_after=excluded.lock_on_disconnect_after,
 		verify_signatures=excluded.verify_signatures,
+		restart_on_give_up=excluded.restart_on_give_up,
 		updated_at=excluded.updated_at`,
 		cfg.Channel, cfg.AuthUsername, cfg.AuthPasswordHash, boolToInt(cfg.UseMulticast), boolToInt(cfg.Dark), cfg.CollectSaveDir,
 		cfg.MonitorFPS, cfg.MonitorQual, cfg.SpeakerVolume, cfg.MicVolume,
 		boolToInt(cfg.SpeakerMuted), boolToInt(cfg.MicMuted),
 		cfg.PolicyMode, cfg.BlockedApps, cfg.AllowedApps, cfg.BlockedSites, cfg.LockMessage, boolToInt(cfg.FingerprintEnabled),
 		boolToInt(cfg.DisableUpdateCheck), cfg.UpdatePrefix,
-		boolToInt(cfg.LockOnDisconnect), cfg.LockOnDisconnectAfter, boolToInt(cfg.VerifySignatures), time.Now().UnixMilli(),
+		boolToInt(cfg.LockOnDisconnect), cfg.LockOnDisconnectAfter, boolToInt(cfg.VerifySignatures), boolToInt(cfg.RestartOnGiveUp), time.Now().UnixMilli(),
 	)
 	return err
 }

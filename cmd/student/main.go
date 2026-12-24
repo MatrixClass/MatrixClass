@@ -14,6 +14,7 @@ import (
 	"nexlab/internal/apppaths"
 	"nexlab/internal/autostart"
 	"nexlab/internal/exitpass"
+	"nexlab/internal/guard"
 	"nexlab/internal/logging"
 	"nexlab/internal/platform"
 	"nexlab/internal/transport"
@@ -60,6 +61,12 @@ func main() {
 		log.SetOutput(appLogger)
 		log.SetFlags(0)
 	}
+	// Touch the guard heartbeat as soon as the client is up: the watchdog
+	// (matrixclass-guard) treats a stale heartbeat as a hung or dead client.
+	hbCtx, hbCancel := context.WithCancel(context.Background())
+	defer hbCancel()
+	guard.StartHeartbeat(hbCtx, guard.DefaultHeartbeatPath(paths.DataDir), guard.DefaultHeartbeatInterval)
+
 	log.Printf("student starting channel=%s id=%s", *channel, *studentID)
 	capabilities := platform.Detect()
 	log.Printf("platform capabilities: %s", capabilities.Summary())

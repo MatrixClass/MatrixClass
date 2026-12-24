@@ -90,6 +90,11 @@ FunctionEnd
 
 !if "${APP_ROLE}" == "student"
 Function .onInstSuccess
+  ; 优先启动守护进程：它会拉起学生端并持续守望（学生端已在运行时不重复启动）。
+  IfFileExists "$INSTDIR\matrixclass-guard.exe" 0 student_inst_direct
+  Exec '"$INSTDIR\matrixclass-guard.exe" -student "$INSTDIR\matrixclass-student.exe"'
+  Return
+student_inst_direct:
   Exec '"$INSTDIR\matrixclass-student.exe"'
 FunctionEnd
 
@@ -180,6 +185,11 @@ FunctionEnd
 Section "矩联电子教室 MatrixClass ${APP_LABEL} ${APP_ARCH}"
   SetOutPath "$INSTDIR"
   SetOverwrite on
+!if "${APP_ROLE}" == "student"
+  ; 升级安装时先停掉旧的守护进程，否则 matrixclass-guard.exe 无法替换。
+  ; 学生端（如果正在运行）不受影响，新守护进程启动后会接管它。
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM matrixclass-guard.exe'
+!endif
   ClearErrors
   File /oname=${APP_EXECUTABLE}.new "${STAGE_DIR}\${APP_EXECUTABLE}"
   ${If} ${Errors}
@@ -215,6 +225,14 @@ recovery_failed:
   MessageBox MB_ICONSTOP|MB_OK "无法恢复原程序，请保留 $INSTDIR\${APP_EXECUTABLE}.previous 并联系管理员。" /SD IDOK
   Abort
 program_ready:
+!if "${APP_ROLE}" == "student"
+  ; 学生端守护进程（matrixclass-guard.exe）：防学生杀进程、崩溃自动重启。
+  File /oname=matrixclass-guard.exe "${STAGE_DIR}\matrixclass-guard.exe"
+  ${If} ${Errors}
+    MessageBox MB_ICONSTOP|MB_OK "无法解包守护进程文件，请检查磁盘空间和目录权限。"
+    Abort
+  ${EndIf}
+!endif
 
   WriteRegStr HKLM "Software\${APP_REGKEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_REGKEY}" "DisplayName" "矩联电子教室 MatrixClass ${APP_LABEL}"
@@ -235,7 +253,7 @@ program_ready:
   ; 在 Win7/10/11 都可用，且不需要额外的服务或计划任务权限。安装了守护
   ; 进程时由守护进程拉起学生端（守护进程自己也会看住学生端）。
   IfFileExists "$INSTDIR\matrixclass-guard.exe" 0 student_autostart_direct
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "MatrixClassStudent" '"$INSTDIR\matrixclass-guard.exe" -student "$INSTDIR\matrixclass-student.exe"'
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "MatrixClassStudent" '"$INSTDIR\matrixclass-guard.exe" -student "$INSTDIR\matrixclass-student.exe" -autostart'
   Goto student_autostart_done
 student_autostart_direct:
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "MatrixClassStudent" '"$INSTDIR\matrixclass-student.exe" -autostart'
@@ -246,6 +264,10 @@ SectionEnd
 Section "Uninstall"
 !if "${APP_ROLE}" == "student"
   DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "MatrixClassStudent"
+  ; 停止守护进程和学生端，否则学生端被杀后会立即被守护拉起、文件删不掉。
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM matrixclass-guard.exe'
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM matrixclass-student.exe'
+  Sleep 300
 !endif
   Delete "$DESKTOP\MatrixClass ${APP_LABEL}.lnk"
   Delete "$SMPROGRAMS\MatrixClass\MatrixClass ${APP_LABEL}.lnk"

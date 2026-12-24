@@ -84,6 +84,7 @@ jobs:
           if [ "$GOOS" = "windows" ]; then suffix=".exe"; ldflags="$ldflags -H windowsgui"; fi
           go build -trimpath -tags nexlab_nowebview -ldflags "$ldflags" -o "ci-out/$name/matrixclass-teacher${suffix}" ./cmd/teacher
           go build -trimpath -tags nexlab_nowebview -ldflags "$ldflags" -o "ci-out/$name/matrixclass-student${suffix}" ./cmd/student
+          go build -trimpath -tags nexlab_nowebview -ldflags "$ldflags" -o "ci-out/$name/matrixclass-guard${suffix}" ./cmd/guard
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.ARTIFACT }}
@@ -114,11 +115,11 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist/windows, dist/win7 | Out-Null
           foreach ($arch in @("amd64", "arm64")) {
-            foreach ($app in @("teacher", "student")) {
+            foreach ($app in @("teacher", "student", "guard")) {
               Copy-Item "artifacts/windows-$arch/matrixclass-$app.exe" "dist/windows/matrixclass-$app-windows-$arch.exe"
             }
           }
-          foreach ($app in @("teacher", "student")) {
+          foreach ($app in @("teacher", "student", "guard")) {
             Copy-Item "artifacts/win7-amd64/matrixclass-$app.exe" "dist/win7/matrixclass-$app-windows-amd64.exe"
           }
       - name: Build Windows packages

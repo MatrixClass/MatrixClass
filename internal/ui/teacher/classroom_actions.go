@@ -377,6 +377,7 @@ func (a *App) ApplyClassroomPolicy() {
 		BlockedApps:      splitCSV(a.blockedAppsInput),
 		AllowedApps:      splitCSV(a.allowedAppsInput),
 		VerifySignatures: a.verifySignatures,
+		RestartOnGiveUp:  a.restartOnGiveUp,
 		BlockedDomains:   splitCSV(a.blockedSitesInput),
 		AllowedDomains:   splitCSV(a.allowedSitesInput),
 		LockScreen:       a.ScreenLockAll(),

@@ -603,6 +603,8 @@ func (a *App) buildSidePolicy(c *ui.Context, pal theme.Palette) {
 			ui.Text(c, "网站规则仅适用于已配置学生机代理 "+core.ClassroomProxyAddr+" 的浏览器（HTTP/HTTPS）。").FontSize(11).TextColor(pal.TextMuted)
 			ui.Text(c, "黑屏锁定提示语").FontSize(11).TextColor(pal.TextMuted)
 			ui.TextInput(c, &a.lockMessage)
+			ui.Checkbox(c, &a.restartOnGiveUp, "守护进程连续重启失败后继续慢速重试（需已安装学生端守护）")
+			ui.Text(c, "学生端守护 matrixclass-guard 会在学生端被杀/崩溃时自动拉起；关闭这一项时，连续失败超限后守护会退出并记录事件。").FontSize(11).TextColor(pal.TextMuted)
 			ui.Checkbox(c, &a.lockOnDisconnect, "断线锁屏（失联超时后锁定学生屏幕，恢复自动解锁）")
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "失联超时（秒，5-600）").FontSize(11).TextColor(pal.TextMuted)

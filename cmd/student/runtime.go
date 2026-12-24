@@ -35,6 +35,9 @@ type Runtime struct {
 	Files     *filetransfer.Service
 	Exam      *exam.Service
 	Remote    *remoteexec.Service
+	// DataDir is the per-user MatrixClass data dir (guard config lives in
+	// <DataDir>/guard). Empty in bare test runtimes, where guard sync is skipped.
+	DataDir string
 
 	studentID      string
 	studentNo      string
@@ -222,6 +225,7 @@ func NewRuntimeWithTrust(channel, studentID, studentNo, teacherAddr, recvDir str
 		Files:         ft,
 		Exam:          ex,
 		Remote:        remote,
+		DataDir:       apppaths.Resolve("").DataDir,
 		studentID:     studentID,
 		studentNo:     studentNo,
 		machineName:   host,
