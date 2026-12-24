@@ -496,6 +496,9 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 		if mode != ModeBar {
 			clearBarRegion(w)
 		}
+
+		// Windowed broadcast is a normal window with a taskbar button; full screen is not.
+		w.SetSkipTaskbar(!(mode == ModeBroadcast && bcastWin))
 		switch mode {
 		case ModeLock:
 			w.SetAlwaysOnTop(true)
