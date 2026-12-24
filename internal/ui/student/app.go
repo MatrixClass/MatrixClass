@@ -95,6 +95,9 @@ type App struct {
 	unlockPassInput     string
 	unlockStatus        string
 	unlockRevealed      bool
+	unlockPromptOpen    bool
+	unlockFailCount     int
+	unlockBlockedUntil  time.Time
 	lockTapCount        int
 	lockTapAt           time.Time
 	checkInNo           string
