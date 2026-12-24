@@ -1,7 +1,6 @@
 package student
 
 import (
-	"crypto/subtle"
 	"strings"
 	"time"
 
@@ -97,15 +96,14 @@ func (a *App) tryEmergencyUnlock() {
 		return
 	}
 	a.mu.Lock()
-	expected := a.exitPasswordHash
+	configured := a.exitPasswordHash != ""
 	a.mu.Unlock()
-	if expected == "" {
+	if !configured {
 		a.unlockStatus = "未设置学生端密码，请联系教师解锁"
 		a.unlockPassInput = ""
 		return
 	}
-	actual := hashExitPassword(a.unlockPassInput)
-	if subtle.ConstantTimeCompare([]byte(actual), []byte(expected)) != 1 {
+	if !a.verifyExitPassword(a.unlockPassInput) {
 		a.unlockStatus = "密码错误"
 		a.unlockPassInput = ""
 		return

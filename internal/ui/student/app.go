@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"nexlab/internal/core"
+	"nexlab/internal/exitpass"
 	"nexlab/internal/transport"
 	"nexlab/internal/ui/theme"
 	"nexlab/internal/updates"
@@ -35,6 +36,7 @@ type Options struct {
 	Channel                 string
 	Dark                    bool
 	ExitPasswordPath        string
+	ExitPasswordSecurePath  string
 	ChannelPath             string
 	InitialSetup            bool
 	OnSetupComplete         func(string)
@@ -113,6 +115,7 @@ type App struct {
 	updateDraft         updates.Source
 	updateVersion       string
 	exitPasswordPath    string
+	exitPasswordStore   *exitpass.Store
 	channelPath         string
 	exitPasswordHash    string
 	exitPasswordInput   string
@@ -193,6 +196,7 @@ func New(opts Options) *App {
 		channel:           opts.Channel,
 		dark:              opts.Dark,
 		exitPasswordPath:  opts.ExitPasswordPath,
+		exitPasswordStore: exitpass.New(opts.ExitPasswordSecurePath, opts.ExitPasswordPath),
 		updateVersion:     opts.Version,
 		updateChecker:     &updates.Checker{},
 		channelPath:       opts.ChannelPath,
@@ -218,6 +222,7 @@ func New(opts Options) *App {
 	}
 	app.loadNetworkConfig()
 	app.loadUpdateSource()
+	_ = app.exitPasswordStore.MigrateLegacy()
 	app.exitPasswordHash = app.loadExitPasswordHash()
 	if configured := app.loadChannel(); configured != "" {
 		app.channel = configured

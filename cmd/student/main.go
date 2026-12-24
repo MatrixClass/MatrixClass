@@ -5,11 +5,13 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"nexlab/internal/apppaths"
+	"nexlab/internal/exitpass"
 	"nexlab/internal/logging"
 	"nexlab/internal/platform"
 	"nexlab/internal/transport"
@@ -22,6 +24,8 @@ var version = "0.1.0"
 func main() {
 	demoMode := flag.Bool("demo", false, "run student client with built-in demo data")
 	verifyUninstall := flag.Bool("verify-uninstall", false, "verify the student exit password for uninstall")
+	storeExitPassword := flag.String("store-exit-password", "", "internal: store a hashed exit password from a temp file (elevated helper)")
+	clearExitPassword := flag.Bool("clear-exit-password", false, "internal: clear the stored exit password (elevated helper)")
 	channel := flag.String("channel", "1", "classroom numeric channel ID")
 	teacherAddr := flag.String("teacher", "", "optional explicit teacher KCP address (host:port)")
 	studentID := flag.String("id", "", "student ID (defaults to a stable ID derived from this machine)")
@@ -37,8 +41,11 @@ func main() {
 		}
 	}
 	paths := apppaths.Resolve("")
+	if *storeExitPassword != "" || *clearExitPassword {
+		os.Exit(runExitPasswordMaintenance(filepath.Join(paths.DataDir, "student-exit-password.sha256"), *storeExitPassword, *clearExitPassword))
+	}
 	if *verifyUninstall {
-		os.Exit(runUninstallPasswordVerification(filepath.Join(paths.DataDir, "student-exit-password.sha256")))
+		os.Exit(runUninstallPasswordVerification(exitpass.SecurePath(), filepath.Join(paths.DataDir, "student-exit-password.sha256")))
 	}
 	appLogger, loggerErr := logging.New(logging.Config{Dir: paths.LogDir, Role: "student"})
 	if loggerErr == nil {
@@ -151,8 +158,41 @@ func main() {
 	}
 }
 
-func runUninstallPasswordVerification(passwordPath string) int {
-	app := student.New(student.Options{ExitPasswordPath: passwordPath})
+// runExitPasswordMaintenance handles the elevated helper flags. It only
+// accepts a correctly formatted salted hash and writes to apppaths' protected
+// primary location; the temp file is content created by the parent process
+// after UAC approval.
+func runExitPasswordMaintenance(legacyPath, hashFile string, clear bool) int {
+	store := exitpass.New(exitpass.SecurePath(), legacyPath)
+	if clear {
+		if err := store.ClearDirect(); err != nil {
+			log.Printf("clear exit password: %v", err)
+			return 1
+		}
+		return 0
+	}
+	b, err := os.ReadFile(hashFile)
+	if err != nil {
+		log.Printf("read exit password hash: %v", err)
+		return 1
+	}
+	hash := strings.TrimSpace(string(b))
+	if !exitpass.IsSecureHash(hash) {
+		log.Printf("refusing invalid exit password hash")
+		return 1
+	}
+	if err := store.SaveDirect(hash); err != nil {
+		log.Printf("store exit password: %v", err)
+		return 1
+	}
+	return 0
+}
+
+func runUninstallPasswordVerification(securePath, passwordPath string) int {
+	app := student.New(student.Options{
+		ExitPasswordPath:       passwordPath,
+		ExitPasswordSecurePath: securePath,
+	})
 	if !app.ExitPasswordConfigured() {
 		return 2
 	}

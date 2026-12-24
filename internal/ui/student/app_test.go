@@ -86,9 +86,15 @@ func TestStudentExitPasswordPersistsOnlyHash(t *testing.T) {
 	if strings.Contains(string(data), "secret-123") {
 		t.Fatal("exit password must not be stored in plaintext")
 	}
+	if !strings.Contains(string(data), "pbkdf2-sha256$") {
+		t.Fatalf("exit password must be stored as a salted hash, got %q", string(data))
+	}
 	loaded := New(Options{ExitPasswordPath: path})
-	if loaded.exitPasswordHash != hashExitPassword("secret-123") {
-		t.Fatalf("loaded password hash mismatch: %q", loaded.exitPasswordHash)
+	if !loaded.verifyExitPassword("secret-123") {
+		t.Fatal("loaded salted password hash did not verify")
+	}
+	if loaded.verifyExitPassword("wrong") {
+		t.Fatal("wrong password must not verify")
 	}
 }
 

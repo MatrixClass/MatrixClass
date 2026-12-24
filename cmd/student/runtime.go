@@ -18,6 +18,7 @@ import (
 	"nexlab/internal/control"
 	"nexlab/internal/core"
 	"nexlab/internal/exam"
+	"nexlab/internal/exitpass"
 	"nexlab/internal/filetransfer"
 	"nexlab/internal/media"
 	"nexlab/internal/remoteexec"
@@ -143,15 +144,16 @@ func NewRuntimeWithTrust(channel, studentID, studentNo, teacherAddr, recvDir str
 	})
 
 	app := student.New(student.Options{
-		Version:           version,
-		StudentID:         studentID,
-		StudentNo:         studentNo,
-		MachineName:       host,
-		Channel:           channel,
-		ExitPasswordPath:  filepath.Join(apppaths.Resolve("").DataDir, "student-exit-password.sha256"),
-		ChannelPath:       filepath.Join(apppaths.Resolve("").DataDir, "student-channel-id"),
-		NetworkConfigPath: filepath.Join(apppaths.Resolve("").DataDir, "student-network.json"),
-		Trust:             trust,
+		Version:                version,
+		StudentID:              studentID,
+		StudentNo:              studentNo,
+		MachineName:            host,
+		Channel:                channel,
+		ExitPasswordPath:       filepath.Join(apppaths.Resolve("").DataDir, "student-exit-password.sha256"),
+		ExitPasswordSecurePath: exitpass.SecurePath(),
+		ChannelPath:            filepath.Join(apppaths.Resolve("").DataDir, "student-channel-id"),
+		NetworkConfigPath:      filepath.Join(apppaths.Resolve("").DataDir, "student-network.json"),
+		Trust:                  trust,
 		OnNetworkConfigComplete: func(cfg transport.NetworkConfig) {
 			tr.SetNetworkConfig(cfg)
 			if runtimeRef != nil {

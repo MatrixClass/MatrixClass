@@ -2,8 +2,6 @@ package student
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
@@ -14,6 +12,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"nexlab/internal/exitpass"
 	"nexlab/internal/transport"
 	"nexlab/internal/ui/theme"
 	"nexlab/internal/updates"
@@ -107,20 +106,33 @@ const (
 	passwordModeSettings = "settings-auth"
 )
 
-func hashExitPassword(raw string) string {
-	sum := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(sum[:])
-}
-
 func (a *App) loadExitPasswordHash() string {
-	if a.exitPasswordPath == "" {
+	if a.exitPasswordStore == nil {
 		return ""
 	}
-	b, err := os.ReadFile(a.exitPasswordPath)
+	hash, _, err := a.exitPasswordStore.Load()
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(b))
+	return hash
+}
+
+// verifyExitPassword checks raw against the stored hash. A successful match
+// against a legacy unsalted SHA-256 value upgrades it to a salted hash on a
+// best-effort basis.
+func (a *App) verifyExitPassword(raw string) bool {
+	a.mu.Lock()
+	stored := a.exitPasswordHash
+	a.mu.Unlock()
+	ok, legacy := exitpass.Verify(stored, raw)
+	if ok && legacy && a.exitPasswordStore != nil {
+		if newHash, upgraded := a.exitPasswordStore.UpgradeLegacy(raw); upgraded {
+			a.mu.Lock()
+			a.exitPasswordHash = newHash
+			a.mu.Unlock()
+		}
+	}
+	return ok
 }
 
 func (a *App) loadChannel() string {
@@ -180,23 +192,40 @@ func (a *App) Channel() string {
 }
 
 func (a *App) saveExitPassword(raw string) error {
-	hash := hashExitPassword(raw)
-	if a.exitPasswordPath != "" {
-		if err := os.MkdirAll(filepath.Dir(a.exitPasswordPath), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(a.exitPasswordPath, []byte(hash+"\n"), 0o600); err != nil {
-			return err
-		}
+	if a.exitPasswordStore == nil {
+		return errors.New("未配置退出密码存储位置")
 	}
+	primary, legacy := a.exitPasswordStore.Paths()
+	if primary == "" && legacy == "" {
+		// In-memory only (tests and embedded demo mode).
+		hash, err := exitpass.HashPassword(raw)
+		if err != nil {
+			return err
+		}
+		a.mu.Lock()
+		a.exitPasswordHash = hash
+		a.mu.Unlock()
+		return nil
+	}
+	if err := a.exitPasswordStore.SavePassword(raw); err != nil {
+		return err
+	}
+	hash, _, err := a.exitPasswordStore.Load()
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
 	a.exitPasswordHash = hash
+	a.mu.Unlock()
 	return nil
 }
 
 func (a *App) clearExitPassword() {
+	a.mu.Lock()
 	a.exitPasswordHash = ""
-	if a.exitPasswordPath != "" {
-		_ = os.Remove(a.exitPasswordPath)
+	a.mu.Unlock()
+	if a.exitPasswordStore != nil {
+		_ = a.exitPasswordStore.Clear()
 	}
 }
 
@@ -355,7 +384,7 @@ func (a *App) ExitPasswordView(c *ui.Context) {
 			ui.Text(c, "请输入学生端密码后进入参数设置。").FontSize(12).TextColor(theme.GetPalette(false).TextMuted)
 			ui.TextInput(c, &a.exitPasswordInput).Password().Placeholder("学生端密码").FillWidth().AutoFocus()
 			if ui.PrimaryButton(c, "验证并继续").Clicked() {
-				if hashExitPassword(a.exitPasswordInput) != a.exitPasswordHash {
+				if !a.verifyExitPassword(a.exitPasswordInput) {
 					a.exitPasswordError = "密码错误"
 				} else {
 					a.mu.Lock()
@@ -376,7 +405,7 @@ func (a *App) ExitPasswordView(c *ui.Context) {
 			ui.Text(c, "请输入学生端密码后关闭学生端。").FontSize(12).TextColor(theme.GetPalette(false).TextMuted)
 			ui.TextInput(c, &a.exitPasswordInput).Password().Placeholder("学生端密码").FillWidth().AutoFocus()
 			if ui.PrimaryButton(c, "确认退出").Clicked() {
-				if hashExitPassword(a.exitPasswordInput) != a.exitPasswordHash {
+				if !a.verifyExitPassword(a.exitPasswordInput) {
 					a.exitPasswordError = "密码错误"
 				} else {
 					a.mu.Lock()
