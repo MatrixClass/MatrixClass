@@ -59,6 +59,10 @@ func main() {
 	}
 	mygo.App.SetName("矩联电子教室 MatrixClass - 教师端")
 
+	if restore := platform.PreferBasicTheme(); restore != nil {
+		defer restore()
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
