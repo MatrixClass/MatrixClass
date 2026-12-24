@@ -230,6 +230,10 @@ GitHub Actions 在 push 到 `main` 和创建或更新 Pull Request 时运行：
 
 汇总检查名称为 `CI / test-and-build`。仓库管理员应在 GitHub 分支保护规则中将该检查设置为必需，并禁止未通过检查的 Pull Request 合并。
 
+## 路线图
+
+近期排期、论坛收集的需求池以及明确暂不支持的能力见 [docs/roadmap.md](docs/roadmap.md)。
+
 ## 发布目录
 
 源码仓库只提交源代码、构建脚本和必要资源。发行包放在工作区根目录的 `release/`，适配计划和测试矩阵放在 `doc/`，临时构建产物放在 `other/`，避免把大体积二进制和本地验证文件提交到 Git。
