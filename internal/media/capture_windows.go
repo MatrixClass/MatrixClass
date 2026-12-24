@@ -27,13 +27,12 @@ var (
 	procReleaseDC        = user32.NewProc("ReleaseDC")
 	procGetSystemMetrics = user32.NewProc("GetSystemMetrics")
 
-	procCreateCompatibleDC     = gdi32.NewProc("CreateCompatibleDC")
-	procDeleteDC               = gdi32.NewProc("DeleteDC")
-	procCreateCompatibleBitmap = gdi32.NewProc("CreateCompatibleBitmap")
-	procSelectObject           = gdi32.NewProc("SelectObject")
-	procDeleteObject           = gdi32.NewProc("DeleteObject")
-	procBitBlt                 = gdi32.NewProc("BitBlt")
-	procGetDIBits              = gdi32.NewProc("GetDIBits")
+	procCreateCompatibleDC = gdi32.NewProc("CreateCompatibleDC")
+	procCreateDIBSection   = gdi32.NewProc("CreateDIBSection")
+	procDeleteDC           = gdi32.NewProc("DeleteDC")
+	procSelectObject       = gdi32.NewProc("SelectObject")
+	procDeleteObject       = gdi32.NewProc("DeleteObject")
+	procBitBlt             = gdi32.NewProc("BitBlt")
 )
 
 const (
@@ -135,12 +134,12 @@ type ScreenCapturer struct {
 	dxgiRetryAt    time.Time
 	gdiDisabled    bool
 	gdiDC          uintptr
-	gdiBmp         uintptr
+	gdiDib         uintptr
 	gdiOld         uintptr
+	gdiBits        unsafe.Pointer
 	gdiW           int
 	gdiH           int
 	rgbaBuf        []byte
-	bgraBuf        []byte
 	lastWidth      int
 	lastHeight     int
 	hasCachedFrame bool
@@ -524,21 +523,34 @@ func (c *ScreenCapturer) captureGDI() (int, int, error) {
 	}
 	defer procReleaseDC.Call(hwnd, hdcScreen)
 
-	if c.gdiDC == 0 || c.gdiBmp == 0 || c.gdiW != w || c.gdiH != h {
+	if !validWindowsFrameDimensions(w, h) {
+		return 0, 0, ErrBufferTooSmall
+	}
+	if c.gdiDC == 0 || c.gdiDib == 0 || c.gdiBits == nil || c.gdiW != w || c.gdiH != h {
 		c.releaseGDI()
 		hdcMem, _, _ := procCreateCompatibleDC.Call(hdcScreen)
 		if hdcMem == 0 {
 			return 0, 0, errors.New("media: CreateCompatibleDC failed")
 		}
-		hbmp, _, _ := procCreateCompatibleBitmap.Call(hdcScreen, uintptr(w), uintptr(h))
-		if hbmp == 0 {
+		// Capture straight into a top-down DIB section: GetDIBits on a Win7 DDB
+		// intermittently returns 0 scan lines, the DIB memory is always readable.
+		var bmi bitmapInfo
+		bmi.BmiHeader.BiSize = uint32(unsafe.Sizeof(bmi.BmiHeader))
+		bmi.BmiHeader.BiWidth = int32(w)
+		bmi.BmiHeader.BiHeight = -int32(h)
+		bmi.BmiHeader.BiPlanes = 1
+		bmi.BmiHeader.BiBitCount = 32
+		var bits unsafe.Pointer
+		hdib, _, _ := procCreateDIBSection.Call(hdcScreen, uintptr(unsafe.Pointer(&bmi)), dibRGBColors, uintptr(unsafe.Pointer(&bits)), 0, 0)
+		if hdib == 0 || bits == nil {
 			procDeleteDC.Call(hdcMem)
-			return 0, 0, errors.New("media: CreateCompatibleBitmap failed")
+			return 0, 0, errors.New("media: CreateDIBSection failed")
 		}
-		oldObj, _, _ := procSelectObject.Call(hdcMem, hbmp)
+		oldObj, _, _ := procSelectObject.Call(hdcMem, hdib)
 		c.gdiDC = hdcMem
-		c.gdiBmp = hbmp
+		c.gdiDib = hdib
 		c.gdiOld = oldObj
+		c.gdiBits = bits
 		c.gdiW = w
 		c.gdiH = h
 	}
@@ -559,37 +571,7 @@ func (c *ScreenCapturer) captureGDI() (int, int, error) {
 		return 0, 0, fmt.Errorf("media: BitBlt failed: %v", err)
 	}
 
-	if !validWindowsFrameDimensions(w, h) {
-		return 0, 0, ErrBufferTooSmall
-	}
-	need := w * h * 4
-	if cap(c.bgraBuf) < need {
-		c.bgraBuf = make([]byte, need)
-	}
-	c.bgraBuf = c.bgraBuf[:need]
-
-	var bmi bitmapInfo
-	bmi.BmiHeader.BiSize = uint32(unsafe.Sizeof(bmi.BmiHeader))
-	bmi.BmiHeader.BiWidth = int32(w)
-	bmi.BmiHeader.BiHeight = -int32(h)
-	bmi.BmiHeader.BiPlanes = 1
-	bmi.BmiHeader.BiBitCount = 32
-
-	lines, _, err := procGetDIBits.Call(
-		c.gdiDC,
-		c.gdiBmp,
-		0,
-		uintptr(h),
-		uintptr(unsafe.Pointer(&c.bgraBuf[0])),
-		uintptr(unsafe.Pointer(&bmi)),
-		dibRGBColors,
-	)
-	if int(lines) == 0 {
-		c.releaseGDI()
-		return 0, 0, fmt.Errorf("media: GetDIBits failed: %v", err)
-	}
-
-	c.rgbaBuf = bgraToRGBA(c.bgraBuf, c.rgbaBuf, w, h, w*4)
+	c.rgbaBuf = bgraToRGBA(unsafe.Slice((*byte)(c.gdiBits), w*h*4), c.rgbaBuf, w, h, w*4)
 	return w, h, nil
 }
 
@@ -602,10 +584,11 @@ func (c *ScreenCapturer) releaseGDI() {
 		procDeleteDC.Call(c.gdiDC)
 		c.gdiDC = 0
 	}
-	if c.gdiBmp != 0 {
-		procDeleteObject.Call(c.gdiBmp)
-		c.gdiBmp = 0
+	if c.gdiDib != 0 {
+		procDeleteObject.Call(c.gdiDib)
+		c.gdiDib = 0
 	}
+	c.gdiBits = nil
 	c.gdiW = 0
 	c.gdiH = 0
 }
