@@ -89,6 +89,7 @@ FunctionEnd
 !endif
 
 
+!if "${APP_ROLE}" == "student"
 ; Uninstaller password page: asks for the student exit password before the
 ; uninstaller can continue. Verification is delegated to the installed student
 ; binary (salted PBKDF2 hash in %ProgramData%); the password travels through an
