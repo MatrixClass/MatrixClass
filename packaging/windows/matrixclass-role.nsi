@@ -229,9 +229,24 @@ program_ready:
   CreateShortCut "$SMPROGRAMS\MatrixClass\MatrixClass ${APP_LABEL}.lnk" "$INSTDIR\${APP_EXECUTABLE}" "" "$INSTDIR\${APP_ICON}"
   CreateShortCut "$DESKTOP\MatrixClass ${APP_LABEL}.lnk" "$INSTDIR\${APP_EXECUTABLE}" "" "$INSTDIR\${APP_ICON}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
+
+!if "${APP_ROLE}" == "student"
+  ; 开机自启：学生机断电重启后无人登录操作，学生端必须自己起来。HKLM Run
+  ; 在 Win7/10/11 都可用，且不需要额外的服务或计划任务权限。安装了守护
+  ; 进程时由守护进程拉起学生端（守护进程自己也会看住学生端）。
+  IfFileExists "$INSTDIR\matrixclass-guard.exe" 0 student_autostart_direct
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "MatrixClassStudent" '"$INSTDIR\matrixclass-guard.exe" -student "$INSTDIR\matrixclass-student.exe"'
+  Goto student_autostart_done
+student_autostart_direct:
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "MatrixClassStudent" '"$INSTDIR\matrixclass-student.exe" -autostart'
+student_autostart_done:
+!endif
 SectionEnd
 
 Section "Uninstall"
+!if "${APP_ROLE}" == "student"
+  DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "MatrixClassStudent"
+!endif
   Delete "$DESKTOP\MatrixClass ${APP_LABEL}.lnk"
   Delete "$SMPROGRAMS\MatrixClass\MatrixClass ${APP_LABEL}.lnk"
   RMDir "$SMPROGRAMS\MatrixClass"

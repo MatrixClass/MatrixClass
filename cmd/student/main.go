@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"log"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"nexlab/internal/apppaths"
+	"nexlab/internal/autostart"
 	"nexlab/internal/exitpass"
 	"nexlab/internal/logging"
 	"nexlab/internal/platform"
@@ -33,6 +35,7 @@ func main() {
 	studentNo := flag.String("no", "", "student number (optional)")
 	recvDir := flag.String("recv", "", "received files directory (defaults to Desktop)")
 	teacherFP := flag.String("teacher-fingerprint", "", "pin the trusted teacher identity fingerprint (for unattended deployment)")
+	bootStart := flag.Bool("autostart", false, "internal: started at logon, wait for the network before connecting")
 	flag.Parse()
 	if *studentID == "" {
 		if *demoMode {
@@ -71,6 +74,18 @@ func main() {
 		}
 		if *recvDir == "" {
 			*recvDir = "received_files"
+		}
+	}
+
+	if *bootStart {
+		// At logon Wi-Fi association and DHCP can take a while; connecting
+		// before the machine has an address only produces a "searching"
+		// screen the teacher reads as a broken client.
+		ctx, cancel := context.WithTimeout(context.Background(), autostart.DefaultBootWait)
+		err := autostart.WaitForNetwork(ctx, autostart.DefaultBootWait, nil)
+		cancel()
+		if err != nil {
+			log.Printf("autostart: 网络未就绪，直接进入搜索状态: %v", err)
 		}
 	}
 
