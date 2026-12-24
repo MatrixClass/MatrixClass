@@ -232,6 +232,7 @@ type App struct {
 	networkIgnoreVirtual  bool
 	networkIgnoreVPN      bool
 	policyModal           bool
+	checkInActive         bool
 	pickerOpen            bool
 	pickerScopeIdx        int
 	pickerNotify          bool

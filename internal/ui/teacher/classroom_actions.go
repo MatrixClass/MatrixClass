@@ -275,6 +275,7 @@ func (a *App) StartCheckIn() {
 	if a.opts.Classroom != nil {
 		a.opts.Classroom.StartCheckIn()
 	}
+	a.checkInActive = true
 	a.statusNote = "已发起课堂点名签到，等待学生提交"
 	a.sendControlEnvelope(protocol.MsgCheckInStart, map[string]any{"channel": a.channel}, nil)
 }
@@ -550,4 +551,65 @@ func (a *App) swapStudentSeats(idA, idB string) {
 	a.opts.Classroom.UpdateSeat(stuA.ID, stuB.Seat)
 	a.opts.Classroom.UpdateSeat(stuB.ID, stuA.Seat)
 	a.statusNote = fmt.Sprintf("已调换座位: %s ↔ %s", stuA.MachineName, stuB.MachineName)
+}
+
+// checkInSummary derives the attendance picture from the classroom roster.
+// It stays on the teacher side on purpose: attendance is a view of the student
+// list, so no new protocol or service method is needed.
+type checkInSummary struct {
+	Total    int
+	Checked  int
+	Pending  []core.StudentInfo
+	Offline  []core.StudentInfo
+	Expected int
+}
+
+func (a *App) checkInSummary() checkInSummary {
+	var sum checkInSummary
+	for _, st := range a.listStudents() {
+		sum.Total++
+		switch {
+		case st.CheckedIn:
+			sum.Checked++
+		case st.Status == core.StatusOffline:
+			sum.Offline = append(sum.Offline, st)
+		default:
+			sum.Pending = append(sum.Pending, st)
+		}
+	}
+	sum.Expected = sum.Total - len(sum.Offline)
+	return sum
+}
+
+// EndCheckIn stops the check-in round on the teacher side. Students keep the
+// names they have already submitted; no protocol message is required.
+func (a *App) EndCheckIn() {
+	a.checkInActive = false
+	sum := a.checkInSummary()
+	a.statusNote = fmt.Sprintf("点名已结束：已签到 %d / 应到 %d 人", sum.Checked, sum.Expected)
+	a.Invalidate()
+}
+
+// RemindUncheckedStudents re-pushes the check-in window to the machines that
+// have not confirmed yet. Offline machines are skipped (they cannot answer),
+// and a single message covers all of them so a 60-seat room is not flooded.
+func (a *App) RemindUncheckedStudents() {
+	if !a.checkInActive {
+		a.statusNote = "点名还没开始，先点「点名签到」发起一轮"
+		a.Invalidate()
+		return
+	}
+	sum := a.checkInSummary()
+	if len(sum.Pending) == 0 {
+		a.statusNote = fmt.Sprintf("没有待提醒的机位：在线 %d 台都已签到", sum.Expected)
+		a.Invalidate()
+		return
+	}
+	ids := make([]string, 0, len(sum.Pending))
+	for _, st := range sum.Pending {
+		ids = append(ids, st.ID)
+	}
+	a.sendControlEnvelope(protocol.MsgCheckInStart, map[string]any{"channel": a.channel}, ids)
+	a.statusNote = fmt.Sprintf("已向 %d 台未签到学生重新推送点名窗口", len(ids))
+	a.Invalidate()
 }

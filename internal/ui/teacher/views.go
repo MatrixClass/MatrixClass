@@ -2,6 +2,7 @@ package teacher
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -421,6 +422,8 @@ func (a *App) buildRightSidebar(c *ui.Context, pal theme.Palette, students []cor
 }
 
 func (a *App) buildSideChatQueue(c *ui.Context, pal theme.Palette, students []core.StudentInfo) {
+	a.buildCheckInCard(c, pal)
+
 	var raised []core.StudentInfo
 	for _, st := range students {
 		if st.HandRaised {
@@ -486,6 +489,79 @@ func (a *App) buildSideChatQueue(c *ui.Context, pal theme.Palette, students []co
 			a.SendChatMessage()
 		}
 	})
+}
+
+// buildCheckInCard is the compact "who is still missing" card above the hand
+// queue. Teachers use it to nag the few machines that never clicked 签到.
+func (a *App) buildCheckInCard(c *ui.Context, pal theme.Palette) {
+	sum := a.checkInSummary()
+	if !a.checkInActive && sum.Checked == 0 {
+		return
+	}
+	ui.Column(c).Key("checkin-card").Background(pal.Card).Border(1, pal.CardBorder).Radius(3).Padding(8).Gap(6).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+			ui.Image(c, theme.IconCheckIn).Size(16, 16)
+			ui.Text(c, "点名签到").FontSize(12).Bold()
+			if a.checkInActive {
+				ui.Badge(c, "点名中").Background(pal.Selection).TextColor(pal.Accent)
+			}
+			ui.Spacer(c)
+			ui.Badge(c, fmt.Sprintf("已签到 %d / 应到 %d", sum.Checked, sum.Expected))
+		})
+
+		if len(sum.Pending) > 0 {
+			ui.Text(c, "未签到："+checkInNameList(sum.Pending)).FontSize(11).TextColor(pal.TextMuted)
+		} else if sum.Expected > 0 {
+			ui.Text(c, "应到机位已全部签到").FontSize(11).TextColor(pal.TextMuted)
+		}
+		if len(sum.Offline) > 0 {
+			ui.Text(c, fmt.Sprintf("离线 %d 台不计入应到", len(sum.Offline))).FontSize(11).TextColor(pal.TextMuted)
+		}
+
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			if a.checkInActive {
+				label := "提醒未签到"
+				if len(sum.Pending) > 0 {
+					label = fmt.Sprintf("提醒未签到 (%d)", len(sum.Pending))
+				}
+				if ui.Button(c, label).Padding(2, 8).Clicked() {
+					a.RemindUncheckedStudents()
+				}
+				if ui.Button(c, "结束点名").Padding(2, 8).Clicked() {
+					a.EndCheckIn()
+				}
+			} else {
+				if ui.Button(c, "再点名一次").Padding(2, 8).Clicked() {
+					a.StartCheckIn()
+				}
+			}
+		})
+	})
+}
+
+// checkInNameList renders up to four machine names so the card stays one line
+// tall in a 60-seat room.
+func checkInNameList(students []core.StudentInfo) string {
+	const limit = 4
+	names := make([]string, 0, limit)
+	for i, st := range students {
+		if i >= limit {
+			break
+		}
+		name := st.MachineName
+		if name == "" {
+			name = st.StudentNo
+		}
+		if st.Name != "" {
+			name += "(" + st.Name + ")"
+		}
+		names = append(names, name)
+	}
+	out := strings.Join(names, "、")
+	if len(students) > limit {
+		out += fmt.Sprintf(" 等 %d 台", len(students))
+	}
+	return out
 }
 
 func (a *App) buildSidePolicy(c *ui.Context, pal theme.Palette) {
