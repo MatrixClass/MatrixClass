@@ -75,6 +75,9 @@ func (a *App) buildToolbar(c *ui.Context, pal theme.Palette) {
 			a.toolbarButton(c, pal, "点名签到", theme.IconCheckIn, false, func() {
 				a.StartCheckIn()
 			})
+			a.toolbarButton(c, pal, "随机抽人", theme.IconRandomPick, a.pickerOpen, func() {
+				a.OpenRandomPick()
+			})
 			ui.Spacer(c)
 			a.toolbarButton(c, pal, "远程开机", theme.IconPower, false, func() {
 				a.ExecutePower(core.PowerWake)

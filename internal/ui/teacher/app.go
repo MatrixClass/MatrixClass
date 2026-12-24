@@ -3,6 +3,7 @@ package teacher
 import (
 	"context"
 	"errors"
+	"math/rand"
 	"sort"
 	"strconv"
 	"strings"
@@ -231,6 +232,16 @@ type App struct {
 	networkIgnoreVirtual  bool
 	networkIgnoreVPN      bool
 	policyModal           bool
+	pickerOpen            bool
+	pickerScopeIdx        int
+	pickerNotify          bool
+	pickerDrawn           []string
+	pickerCycle           int
+	pickerCurrent         core.StudentInfo
+	pickerHasCurrent      bool
+	pickerRemaining       int
+	pickerTotal           int
+	pickerRnd             *rand.Rand
 	channelModal          bool
 	channelInput          string
 	pendingChannel        string
@@ -741,6 +752,10 @@ func (a *App) View(c *ui.Context) {
 	}
 	ui.Modal(c, &a.networkConfigOpen, func() {
 		a.buildNetworkConfigModal(c, pal)
+	})
+
+	ui.Modal(c, &a.pickerOpen, func() {
+		a.buildRandomPickModal(c, pal)
 	})
 
 	ui.Modal(c, &a.policyModal, func() {
