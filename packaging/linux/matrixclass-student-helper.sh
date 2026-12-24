@@ -1,8 +1,11 @@
 #!/bin/sh
-# Helper used by the matrixclass-student .deb/.rpm maintainer scripts.
-#   launch  start the student client in every active graphical session
-#   verify  ask for the student exit password before uninstalling
-#   stop    terminate running student clients
+# Helper used by the matrixclass-student .deb/.rpm maintainer scripts and by
+# the systemd service matrixclass-student.service.
+#   launch    start the student client in every active graphical session
+#   supervise keep running (systemd service): check the graphical sessions every
+#             couple of seconds and relaunch the client when it is missing
+#   verify    ask for the student exit password before uninstalling
+#   stop      terminate running student clients
 set -u
 
 student_bin=/opt/matrixclass/matrixclass-student
@@ -31,8 +34,12 @@ graphical_sessions() {
     [ -n "$sid" ] || continue
     stype=$(loginctl show-session "$sid" -p Type --value 2>/dev/null)
     state=$(loginctl show-session "$sid" -p State --value 2>/dev/null)
+    class=$(loginctl show-session "$sid" -p Class --value 2>/dev/null)
     case "$stype" in x11|wayland) ;; *) continue ;; esac
     [ "$state" = closing ] && continue
+    # 只认真实用户的图形会话：跳过登录界面（greeter）和锁屏会话，避免把
+    # 学生端启动到 lightdm/gdm 等系统账号下。
+    if [ -n "$class" ] && [ "$class" != user ]; then continue; fi
     user=$(loginctl show-session "$sid" -p Name --value 2>/dev/null)
     display=$(loginctl show-session "$sid" -p Display --value 2>/dev/null)
     [ -n "$user" ] && printf '%s %s\n' "$user" "${display:-:0}"
@@ -72,15 +79,30 @@ run_as_user() {
 }
 
 do_launch() {
+  extra_args=${1:-}
   [ -x "$student_bin" ] || return 0
   graphical_sessions | while read -r user display; do
     uid=$(id -u "$user" 2>/dev/null) || continue
+    # 系统账号（登录界面账号等）不启动学生端
+    [ "$uid" -ge 1000 ] 2>/dev/null || continue
     if pgrep -u "$uid" -f "^$student_bin( |\$)" >/dev/null 2>&1; then
       continue
     fi
-    run_as_user "$user" "$display" setsid "$student_bin" </dev/null >/dev/null 2>&1 &
+    run_as_user "$user" "$display" setsid "$student_bin" $extra_args </dev/null >/dev/null 2>&1 &
   done
   return 0
+}
+
+do_supervise() {
+  # systemd 服务 matrixclass-student.service 的主进程：开机即运行，每 2 秒
+  # 检查各图形会话，学生端缺失（尚未登录/已被杀/崩溃）就重新拉起。
+  # 服务拉起的学生端带 -no-watchdog：服务本身就是守护者，不再嵌套内嵌看门狗。
+  trap 'exit 0' TERM INT
+  while :; do
+    do_launch -no-watchdog
+    sleep "${SUPERVISE_INTERVAL:-2}" &
+    wait $! 2>/dev/null || true
+  done
 }
 
 do_stop() {
@@ -118,7 +140,8 @@ do_verify() {
 
 case "${1:-}" in
   launch) do_launch ;;
+  supervise) do_supervise ;;
   stop) do_stop ;;
   verify) do_verify ;;
-  *) echo "usage: $0 launch|stop|verify" >&2; exit 2 ;;
+  *) echo "usage: $0 launch|supervise|stop|verify" >&2; exit 2 ;;
 esac

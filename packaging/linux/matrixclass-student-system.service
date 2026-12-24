@@ -1,0 +1,18 @@
+[Unit]
+Description=MatrixClass Student (student client supervisor)
+Documentation=https://github.com/MatrixClass/MatrixClass
+# 系统级开机自启：不依赖桌面登录。服务本身在开机时启动，helper supervise
+# 每 2 秒检查真实用户的图形会话（x11/wayland），学生端不在或被结束就拉起。
+After=graphical.target systemd-user-sessions.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=GOWORK=off
+ExecStart=/opt/matrixclass/matrixclass-student-helper supervise
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target
