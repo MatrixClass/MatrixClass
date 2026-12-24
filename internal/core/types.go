@@ -201,6 +201,10 @@ type PolicyRule struct {
 	// until the teacher connection comes back.
 	LockOnDisconnect      bool `json:"lock_on_disconnect,omitempty"`
 	LockOnDisconnectAfter int  `json:"lock_on_disconnect_after,omitempty"`
+	// VerifySignatures requires whitelisted applications to carry a valid
+	// Authenticode signature (Windows). Older students ignore the field, so
+	// the rule still works for them as a plain path/name whitelist.
+	VerifySignatures bool `json:"verify_signatures,omitempty"`
 }
 
 type PowerAction string

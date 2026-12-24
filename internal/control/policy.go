@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"nexlab/internal/core"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -32,6 +33,10 @@ var (
 type ProcessInfo struct {
 	PID  uint32
 	Name string
+	// Path is the full executable path when the platform can supply it
+	// (Windows: QueryFullProcessImageName, Linux: /proc/<pid>/exe, macOS: ps).
+	// Policy entries containing a path separator are matched against it.
+	Path string
 }
 
 type ProcessInspector interface {
@@ -55,6 +60,8 @@ type PolicyOptions struct {
 	HostsDryRun  bool
 	OnViolation  func(PolicyViolation)
 	DialTimeout  time.Duration
+	// VerifySignature overrides the platform Authenticode check (tests).
+	VerifySignature SignatureVerifier
 }
 
 type PolicyEnforcer struct {
@@ -69,6 +76,10 @@ type PolicyEnforcer struct {
 	hostsDryRun  bool
 	onViolation  func(PolicyViolation)
 	dialTimeout  time.Duration
+	verifySig    SignatureVerifier
+
+	sigMu    sync.Mutex
+	sigCache map[string]signatureCacheEntry
 
 	cancelMonitor context.CancelFunc
 	monitorWG     sync.WaitGroup
@@ -122,6 +133,10 @@ func NewPolicyEnforcer(opts PolicyOptions) *PolicyEnforcer {
 	for _, name := range opts.Protected {
 		addProtected(name)
 	}
+	verifySig := opts.VerifySignature
+	if verifySig == nil {
+		verifySig = verifyExecutable
+	}
 	return &PolicyEnforcer{
 		inspector:    inspector,
 		pollInterval: pollInterval,
@@ -132,6 +147,8 @@ func NewPolicyEnforcer(opts PolicyOptions) *PolicyEnforcer {
 		hostsDryRun:  opts.HostsDryRun,
 		onViolation:  opts.OnViolation,
 		dialTimeout:  dialTimeout,
+		verifySig:    verifySig,
+		sigCache:     make(map[string]signatureCacheEntry),
 	}
 }
 
@@ -191,7 +208,7 @@ func (p *PolicyEnforcer) EnforceProcessesOnce() ([]ProcessInfo, error) {
 		if isProtectedProcessName(proc.Name, protected, protGlobs) {
 			continue
 		}
-		if !IsProcessBlocked(proc.Name, rule) {
+		if !p.isBlocked(proc, rule) {
 			continue
 		}
 		if err := inspector.TerminateProcess(proc.PID); err != nil {
@@ -407,18 +424,27 @@ func isProtectedProcessName(name string, protected map[string]struct{}, globs []
 	return false
 }
 
+// IsProcessBlocked keeps the name-only entry point used by older callers.
+// Process entries that contain a path separator need the full path and go
+// through IsProcessBlockedInfo.
 func IsProcessBlocked(procName string, rule core.PolicyRule) bool {
-	norm := normalizeAppName(procName)
-	if norm == "" {
-		return false
-	}
+	return processBlocked(ProcessInfo{Name: procName}, rule)
+}
+
+// IsProcessBlockedInfo reports whether a process violates the rule's app list,
+// using its full path when the rule names one.
+func IsProcessBlockedInfo(proc ProcessInfo, rule core.PolicyRule) bool {
+	return processBlocked(proc, rule)
+}
+
+func processBlocked(proc ProcessInfo, rule core.PolicyRule) bool {
 	mode := strings.ToLower(strings.TrimSpace(rule.Mode))
 	switch mode {
 	case "", PolicyModeOff:
 		return false
 	case PolicyModeBlacklist:
 		for _, blocked := range rule.BlockedApps {
-			if matchAppPattern(norm, blocked) {
+			if matchAppPattern(proc, blocked) {
 				return true
 			}
 		}
@@ -427,15 +453,19 @@ func IsProcessBlocked(procName string, rule core.PolicyRule) bool {
 		if len(rule.AllowedApps) == 0 {
 			return false
 		}
-		for _, allowed := range rule.AllowedApps {
-			if matchAppPattern(norm, allowed) {
-				return false
-			}
-		}
-		return true
+		return !processAllowedByPattern(proc, rule)
 	default:
 		return false
 	}
+}
+
+func processAllowedByPattern(proc ProcessInfo, rule core.PolicyRule) bool {
+	for _, allowed := range rule.AllowedApps {
+		if matchAppPattern(proc, allowed) {
+			return true
+		}
+	}
+	return false
 }
 
 func CheckDomainAllowed(host string, rule core.PolicyRule) bool {
@@ -558,25 +588,142 @@ func ApplyHostsBlock(hostsPath string, blockedDomains []string, dryRun bool) (st
 
 func normalizeAppName(name string) string {
 	n := strings.ToLower(strings.TrimSpace(name))
-	n = filepath.Base(n)
-	return n
+	n = strings.Trim(n, `"`)
+	n = strings.ReplaceAll(n, `\`, "/")
+	return path.Base(n)
 }
 
-func matchAppPattern(procNorm, pattern string) bool {
-	pat := normalizeAppName(pattern)
-	if pat == "" {
+// isPathPattern reports whether a policy entry names a location rather than a
+// bare executable name. Bare names keep the historical "any folder" meaning.
+func isPathPattern(pattern string) bool {
+	return strings.ContainsAny(strings.TrimSpace(pattern), `/\`)
+}
+
+// normalizePath folds separators and case so `C:\Tools\App.EXE` matches
+// `c:/tools/app.exe`. Wildcards are preserved.
+func normalizePath(p string) string {
+	p = strings.TrimSpace(p)
+	p = strings.Trim(p, `"`)
+	p = strings.ReplaceAll(p, `\`, `/`)
+	p = strings.ToLower(p)
+	for strings.Contains(p, "//") {
+		p = strings.ReplaceAll(p, "//", "/")
+	}
+	return p
+}
+
+// matchPathPattern matches an executable path against a path pattern. A
+// pattern that ends in a separator, or that names a folder, allows everything
+// below it.
+func matchPathPattern(procPath, pattern string) bool {
+	p := normalizePath(procPath)
+	pat := normalizePath(pattern)
+	if p == "" || pat == "" {
 		return false
 	}
-	if procNorm == pat {
+	if strings.HasSuffix(pat, "/") {
+		return strings.HasPrefix(p, pat)
+	}
+	if p == pat || strings.HasPrefix(p, pat+"/") {
 		return true
 	}
-	if strings.TrimSuffix(procNorm, ".exe") == strings.TrimSuffix(pat, ".exe") {
-		return true
-	}
-	if matched, err := filepath.Match(pat, procNorm); err == nil && matched {
+	if ok, err := path.Match(pat, p); err == nil && ok {
 		return true
 	}
 	return false
+}
+
+// matchAppPattern matches one policy entry against a process. Entries with a
+// path separator are matched against the full executable path (a process whose
+// path is unknown falls back to the entry's file name so a renamed copy in a
+// different folder is still caught by name-only rules); bare names match the
+// executable name in any folder, as before.
+func matchAppPattern(proc ProcessInfo, pattern string) bool {
+	raw := strings.TrimSpace(pattern)
+	if raw == "" {
+		return false
+	}
+	procName := normalizeAppName(proc.Name)
+	patName := normalizeAppName(raw)
+	if isPathPattern(raw) {
+		if proc.Path != "" {
+			return matchPathPattern(proc.Path, raw)
+		}
+		return matchName(procName, patName)
+	}
+	return matchName(procName, patName)
+}
+
+func matchName(procNorm, patNorm string) bool {
+	if patNorm == "" {
+		return false
+	}
+	if procNorm == patNorm {
+		return true
+	}
+	if strings.TrimSuffix(procNorm, ".exe") == strings.TrimSuffix(patNorm, ".exe") {
+		return true
+	}
+	if matched, err := filepath.Match(patNorm, procNorm); err == nil && matched {
+		return true
+	}
+	return false
+}
+
+// signatureCacheEntry lets repeated enforcement passes (every 2s) reuse the
+// Authenticode verdict; a replaced or modified file invalidates it.
+type signatureCacheEntry struct {
+	size  int64
+	mtime time.Time
+	valid bool
+}
+
+// isBlocked adds the optional Authenticode requirement on top of pattern
+// matching: in whitelist mode with rule.VerifySignatures set, a process that
+// matches an allowed entry must also carry a signature Windows trusts, so a
+// student who overwrites (or drops a same-named copy at) the allowed location
+// does not get a running application out of it.
+func (p *PolicyEnforcer) isBlocked(proc ProcessInfo, rule core.PolicyRule) bool {
+	if rule.Mode != PolicyModeWhitelist || !rule.VerifySignatures || len(rule.AllowedApps) == 0 {
+		return processBlocked(proc, rule)
+	}
+	if !processAllowedByPattern(proc, rule) {
+		return true
+	}
+	return !p.signatureTrusted(proc.Path)
+}
+
+func (p *PolicyEnforcer) signatureTrusted(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		// Without a path there is nothing to verify; refuse rather than let an
+		// unidentifiable process through a signed whitelist.
+		return false
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	p.sigMu.Lock()
+	cached, ok := p.sigCache[path]
+	p.sigMu.Unlock()
+	if ok && cached.size == info.Size() && cached.mtime.Equal(info.ModTime()) {
+		return cached.valid
+	}
+	sig, verifyErr := p.verifySig(path)
+	valid := false
+	switch {
+	case errors.Is(verifyErr, ErrSignatureUnsupported):
+		// Platform without Authenticode (Linux/macOS): path matching stands.
+		valid = true
+	case verifyErr != nil:
+		valid = false
+	default:
+		valid = sig.Valid
+	}
+	p.sigMu.Lock()
+	p.sigCache[path] = signatureCacheEntry{size: info.Size(), mtime: info.ModTime(), valid: valid}
+	p.sigMu.Unlock()
+	return valid
 }
 
 func normalizeDomain(raw string) string {

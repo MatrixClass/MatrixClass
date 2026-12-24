@@ -219,6 +219,9 @@ type App struct {
 	allowedAppsInput  string
 	blockedSitesInput string
 	allowedSitesInput string
+	// verifySignatures 要求白名单内的程序带有效数字签名（Windows Authenticode），
+	// 防止学生用同名程序或替换文件绕过白名单。仅白名单模式生效。
+	verifySignatures bool
 
 	// Widget states
 	settingsOpen             bool
@@ -496,6 +499,7 @@ func (a *App) loadPersistedState() {
 		if cfg.LockMessage != "" {
 			a.lockMessage = cfg.LockMessage
 		}
+		a.verifySignatures = cfg.VerifySignatures
 		a.lockOnDisconnect = cfg.LockOnDisconnect
 		if cfg.LockOnDisconnectAfter > 0 {
 			a.lockOnDisconnectTimeout = strconv.Itoa(cfg.LockOnDisconnectAfter)
@@ -562,6 +566,7 @@ func (a *App) savePersistedSettings() error {
 		PolicyMode:         a.policyMode,
 		BlockedApps:        a.blockedAppsInput,
 		AllowedApps:        a.allowedAppsInput,
+		VerifySignatures:   a.verifySignatures,
 		BlockedSites:       a.blockedSitesInput,
 		LockMessage:        a.lockMessage,
 		LockOnDisconnect:   a.lockOnDisconnect,

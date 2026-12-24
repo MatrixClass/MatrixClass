@@ -589,7 +589,9 @@ func (a *App) buildSidePolicy(c *ui.Context, pal theme.Palette) {
 			}
 			if a.policyMode == "whitelist" {
 				ui.Text(c, "只允许运行的进程 (逗号分隔)").FontSize(11).TextColor(pal.TextMuted)
-				ui.TextInput(c, &a.allowedAppsInput).Placeholder("例如：notepad.exe, editor.exe")
+				ui.TextInput(c, &a.allowedAppsInput).Placeholder("例如：C:\\Office\\WINWORD.EXE, notepad.exe")
+				ui.Text(c, "可填程序名（任意目录生效）或完整路径（只允许该位置的程序）。").FontSize(11).TextColor(pal.TextMuted)
+				ui.Checkbox(c, &a.verifySignatures, "白名单程序须有有效数字签名（Windows，防改名/替换绕过）")
 				ui.Text(c, "只允许访问的网址域名").FontSize(11).TextColor(pal.TextMuted)
 				ui.TextInput(c, &a.allowedSitesInput).Placeholder("例如：school.edu.cn, docs.example.com")
 			} else {

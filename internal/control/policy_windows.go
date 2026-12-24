@@ -33,6 +33,7 @@ func (w *windowsProcessInspector) ListProcesses() ([]ProcessInfo, error) {
 		procs = append(procs, ProcessInfo{
 			PID:  entry.ProcessID,
 			Name: windows.UTF16ToString(entry.ExeFile[:]),
+			Path: w.processPath(entry.ProcessID),
 		})
 		if err := windows.Process32Next(snap, &entry); err != nil {
 			if err == windows.ERROR_NO_MORE_FILES {
@@ -42,6 +43,26 @@ func (w *windowsProcessInspector) ListProcesses() ([]ProcessInfo, error) {
 		}
 	}
 	return procs, nil
+}
+
+// processPath resolves the full image path (Vista+). Processes owned by other
+// users or protected processes fail the query and keep an empty Path, which
+// only affects path-scoped policy entries.
+func (w *windowsProcessInspector) processPath(pid uint32) string {
+	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(handle)
+	buf := make([]uint16, 512)
+	for attempt := 0; attempt < 2; attempt++ {
+		size := uint32(len(buf))
+		if err := windows.QueryFullProcessImageName(handle, 0, &buf[0], &size); err == nil {
+			return windows.UTF16ToString(buf[:size])
+		}
+		buf = make([]uint16, 2048)
+	}
+	return ""
 }
 
 func (w *windowsProcessInspector) TerminateProcess(pid uint32) error {
