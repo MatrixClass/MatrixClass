@@ -19,7 +19,17 @@ var (
 	ErrPaperNotFound      = errors.New("exam: paper not found")
 	ErrSubmissionNotFound = errors.New("exam: submission not found")
 	ErrQuestionNotFound   = errors.New("exam: question not found")
+	// ErrSubmissionLocked is returned when a student tries to submit a paper
+	// they already submitted and a teacher has not reopened it.
+	ErrSubmissionLocked = errors.New("exam: submission locked")
+	// ErrExamClosed is returned when a submission arrives after the paper's
+	// duration elapsed and a teacher has not reopened it.
+	ErrExamClosed = errors.New("exam: deadline passed")
 )
+
+// submissionGrace absorbs network latency and small clock differences between
+// the teacher and student before a late submission is rejected.
+const submissionGrace = 2 * time.Second
 
 type Service struct {
 	mu          sync.RWMutex
@@ -27,6 +37,7 @@ type Service struct {
 	papers      map[string]core.ExamPaper
 	submissions map[string]map[string]core.ExamSubmission // paperID -> studentID -> submission
 	essayScores map[string]map[string]map[string]int      // paperID -> studentID -> questionID -> points
+	reopened    map[string]map[string]bool                // paperID -> studentID -> teacher unlocked
 	listeners   []func()
 }
 
@@ -35,6 +46,7 @@ func NewService() *Service {
 		papers:      make(map[string]core.ExamPaper),
 		submissions: make(map[string]map[string]core.ExamSubmission),
 		essayScores: make(map[string]map[string]map[string]int),
+		reopened:    make(map[string]map[string]bool),
 	}
 }
 
@@ -59,6 +71,9 @@ func (s *Service) notify() {
 func (s *Service) PublishPaper(paper core.ExamPaper) {
 	s.mu.Lock()
 	cloned := clonePaper(paper)
+	if cloned.PublishedAt.IsZero() {
+		cloned.PublishedAt = time.Now()
+	}
 	s.papers[cloned.ID] = cloned
 	s.activeID = cloned.ID
 	if _, ok := s.submissions[cloned.ID]; !ok {
@@ -66,6 +81,9 @@ func (s *Service) PublishPaper(paper core.ExamPaper) {
 	}
 	if _, ok := s.essayScores[cloned.ID]; !ok {
 		s.essayScores[cloned.ID] = make(map[string]map[string]int)
+	}
+	if _, ok := s.reopened[cloned.ID]; !ok {
+		s.reopened[cloned.ID] = make(map[string]bool)
 	}
 	s.mu.Unlock()
 	s.notify()
@@ -97,12 +115,71 @@ func (s *Service) GetPaper(paperID string) (*core.ExamPaper, bool) {
 }
 
 func (s *Service) SubmitAnswer(sub core.ExamSubmission) core.ExamSubmission {
+	out, _ := s.submit(sub, time.Time{}, false)
+	return out
+}
+
+// SubmitAnswerChecked enforces the classroom rules for a student submission:
+// the paper must exist, a student may submit once per publish, and late
+// submissions are rejected unless the teacher reopened that student. now is
+// passed in so callers and tests can use a deterministic clock.
+func (s *Service) SubmitAnswerChecked(sub core.ExamSubmission, now time.Time) (core.ExamSubmission, error) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	return s.submit(sub, now, true)
+}
+
+func paperDeadline(p core.ExamPaper) (time.Time, bool) {
+	if p.DurationSec <= 0 {
+		return time.Time{}, false
+	}
+	base := p.PublishedAt
+	if base.IsZero() {
+		return time.Time{}, false
+	}
+	return base.Add(time.Duration(p.DurationSec) * time.Second), true
+}
+
+// Deadline reports the deadline for a paper, if it is timed.
+func (s *Service) Deadline(paperID string) (time.Time, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	p, ok := s.papers[paperID]
+	if !ok {
+		return time.Time{}, false
+	}
+	return paperDeadline(p)
+}
+
+func (s *Service) submit(sub core.ExamSubmission, now time.Time, enforce bool) (core.ExamSubmission, error) {
 	s.mu.Lock()
 	paperID := sub.PaperID
 	if paperID == "" {
 		paperID = s.activeID
 	}
 	paper, hasPaper := s.papers[paperID]
+	if enforce {
+		if !hasPaper {
+			s.mu.Unlock()
+			return core.ExamSubmission{}, ErrPaperNotFound
+		}
+		if strings.TrimSpace(sub.StudentID) == "" {
+			s.mu.Unlock()
+			return core.ExamSubmission{}, ErrSubmissionNotFound
+		}
+		reopened := s.reopened[paperID][sub.StudentID]
+		if !reopened {
+			if _, exists := s.submissions[paperID][sub.StudentID]; exists {
+				s.mu.Unlock()
+				return core.ExamSubmission{}, ErrSubmissionLocked
+			}
+			if deadline, timed := paperDeadline(paper); timed && now.After(deadline.Add(submissionGrace)) {
+				s.mu.Unlock()
+				return core.ExamSubmission{}, ErrExamClosed
+			}
+		}
+	}
 	if sub.Submitted.IsZero() {
 		sub.Submitted = time.Now()
 	}
@@ -124,10 +201,46 @@ func (s *Service) SubmitAnswer(sub core.ExamSubmission) core.ExamSubmission {
 		sub.MaxScore = maxScore
 		sub.EssayScores = cloneScores(manual)
 		s.submissions[paperID][sub.StudentID] = sub
+		if enforce {
+			delete(s.reopened[paperID], sub.StudentID)
+		}
 	}
+	out := cloneSubmission(sub)
 	s.mu.Unlock()
 	s.notify()
-	return cloneSubmission(sub)
+	return out, nil
+}
+
+// ReopenSubmission lets a teacher unlock one student's paper so they can
+// submit again after their first submission. The old submission and manual
+// essay score are discarded; a reopened student is also allowed to submit
+// after the original deadline.
+func (s *Service) ReopenSubmission(paperID, studentID string) error {
+	s.mu.Lock()
+	if _, ok := s.papers[paperID]; !ok {
+		s.mu.Unlock()
+		return ErrPaperNotFound
+	}
+	delete(s.submissions[paperID], studentID)
+	delete(s.essayScores[paperID], studentID)
+	if _, ok := s.reopened[paperID]; !ok {
+		s.reopened[paperID] = make(map[string]bool)
+	}
+	s.reopened[paperID][studentID] = true
+	s.mu.Unlock()
+	s.notify()
+	return nil
+}
+
+// Submission returns the stored submission for a student, if any.
+func (s *Service) Submission(paperID, studentID string) (core.ExamSubmission, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	sub, ok := s.submissions[paperID][studentID]
+	if !ok {
+		return core.ExamSubmission{}, false
+	}
+	return cloneSubmission(sub), true
 }
 
 // RestoreSubmission reloads a previously persisted (teacher-side) submission,

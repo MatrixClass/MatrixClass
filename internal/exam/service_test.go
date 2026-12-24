@@ -2,8 +2,10 @@ package exam
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"nexlab/internal/core"
 )
@@ -167,5 +169,98 @@ func TestEssayScoresIgnoredFromPeerAndRestorable(t *testing.T) {
 	again := fresh.SubmitAnswer(core.ExamSubmission{PaperID: "paper-1", StudentID: "stu-1", Answers: map[string][]string{"q4": {"x"}}})
 	if again.Score != 25 {
 		t.Fatalf("expected essay score retained, got %d", again.Score)
+	}
+}
+
+func TestSubmitAnswerCheckedLocksDuplicateUntilTeacherReopens(t *testing.T) {
+	svc := NewService()
+	svc.PublishPaper(samplePaper())
+	now := time.Now()
+	first, err := svc.SubmitAnswerChecked(core.ExamSubmission{
+		PaperID:   "paper-1",
+		StudentID: "stu-1",
+		Answers:   map[string][]string{"q1": {"UDP"}},
+	}, now)
+	if err != nil {
+		t.Fatalf("first submission rejected: %v", err)
+	}
+	if first.Score != 20 {
+		t.Fatalf("unexpected first score: %d", first.Score)
+	}
+	if _, err := svc.SubmitAnswerChecked(core.ExamSubmission{
+		PaperID:   "paper-1",
+		StudentID: "stu-1",
+		Answers:   map[string][]string{"q1": {"TCP"}},
+	}, now.Add(time.Second)); !errors.Is(err, ErrSubmissionLocked) {
+		t.Fatalf("expected ErrSubmissionLocked, got %v", err)
+	}
+	if got, ok := svc.Submission("paper-1", "stu-1"); !ok || got.Score != 20 {
+		t.Fatalf("duplicate submission changed stored result: %+v ok=%v", got, ok)
+	}
+	if err := svc.ReopenSubmission("paper-1", "stu-1"); err != nil {
+		t.Fatalf("ReopenSubmission: %v", err)
+	}
+	if _, ok := svc.Submission("paper-1", "stu-1"); ok {
+		t.Fatal("reopen should discard the old submission")
+	}
+	second, err := svc.SubmitAnswerChecked(core.ExamSubmission{
+		PaperID:   "paper-1",
+		StudentID: "stu-1",
+		Answers:   map[string][]string{"q1": {"UDP"}, "q3": {"True"}},
+	}, now.Add(2*time.Second))
+	if err != nil {
+		t.Fatalf("resubmission after reopen rejected: %v", err)
+	}
+	if second.Score != 40 {
+		t.Fatalf("unexpected second score: %d", second.Score)
+	}
+	if _, err := svc.SubmitAnswerChecked(core.ExamSubmission{
+		PaperID:   "paper-1",
+		StudentID: "stu-1",
+		Answers:   map[string][]string{"q1": {"UDP"}},
+	}, now.Add(3*time.Second)); !errors.Is(err, ErrSubmissionLocked) {
+		t.Fatalf("reopened paper should lock again after resubmission, got %v", err)
+	}
+}
+
+func TestSubmitAnswerCheckedRejectsLateSubmissionUnlessReopened(t *testing.T) {
+	svc := NewService()
+	paper := samplePaper()
+	paper.PublishedAt = time.Now().Add(-time.Hour)
+	svc.PublishPaper(paper)
+	now := time.Now()
+	if _, err := svc.SubmitAnswerChecked(core.ExamSubmission{
+		PaperID:   "paper-1",
+		StudentID: "late-stu",
+		Answers:   map[string][]string{"q1": {"UDP"}},
+	}, now); !errors.Is(err, ErrExamClosed) {
+		t.Fatalf("expected ErrExamClosed, got %v", err)
+	}
+	if _, ok := svc.Submission("paper-1", "late-stu"); ok {
+		t.Fatal("late submission must not be stored")
+	}
+	if err := svc.ReopenSubmission("paper-1", "late-stu"); err != nil {
+		t.Fatal(err)
+	}
+	sub, err := svc.SubmitAnswerChecked(core.ExamSubmission{
+		PaperID:   "paper-1",
+		StudentID: "late-stu",
+		Answers:   map[string][]string{"q1": {"UDP"}},
+	}, now.Add(time.Second))
+	if err != nil {
+		t.Fatalf("teacher-reopened late submission rejected: %v", err)
+	}
+	if sub.Score != 20 {
+		t.Fatalf("unexpected late submission score: %d", sub.Score)
+	}
+}
+
+func TestSubmitAnswerCheckedRejectsUnknownPaper(t *testing.T) {
+	svc := NewService()
+	if _, err := svc.SubmitAnswerChecked(core.ExamSubmission{
+		PaperID:   "missing",
+		StudentID: "stu-1",
+	}, time.Now()); !errors.Is(err, ErrPaperNotFound) {
+		t.Fatalf("expected ErrPaperNotFound, got %v", err)
 	}
 }

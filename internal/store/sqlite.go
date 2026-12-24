@@ -445,6 +445,10 @@ func (s *Store) LoadChats(limit int) ([]core.ChatMessage, error) {
 
 func (s *Store) SaveExamPaper(p core.ExamPaper) error {
 	qJSON, _ := json.Marshal(p.Questions)
+	published := p.PublishedAt
+	if published.IsZero() {
+		published = time.Now()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.Exec(`INSERT INTO exam_papers (id, title, duration_sec, questions_json, created_at)
@@ -452,8 +456,9 @@ func (s *Store) SaveExamPaper(p core.ExamPaper) error {
 		ON CONFLICT(id) DO UPDATE SET
 			title=excluded.title,
 			duration_sec=excluded.duration_sec,
-			questions_json=excluded.questions_json`,
-		p.ID, p.Title, p.DurationSec, string(qJSON), time.Now().UnixMilli())
+			questions_json=excluded.questions_json,
+			created_at=excluded.created_at`,
+		p.ID, p.Title, p.DurationSec, string(qJSON), published.UnixMilli())
 	return err
 }
 
@@ -462,8 +467,9 @@ func (s *Store) LoadLatestExamPaper() (*core.ExamPaper, error) {
 	defer s.mu.Unlock()
 	var p core.ExamPaper
 	var qJSON string
-	err := s.db.QueryRow(`SELECT id, title, duration_sec, questions_json FROM exam_papers ORDER BY created_at DESC LIMIT 1`).
-		Scan(&p.ID, &p.Title, &p.DurationSec, &qJSON)
+	var created int64
+	err := s.db.QueryRow(`SELECT id, title, duration_sec, questions_json, created_at FROM exam_papers ORDER BY created_at DESC LIMIT 1`).
+		Scan(&p.ID, &p.Title, &p.DurationSec, &qJSON, &created)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -471,6 +477,9 @@ func (s *Store) LoadLatestExamPaper() (*core.ExamPaper, error) {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(qJSON), &p.Questions)
+	if created > 0 {
+		p.PublishedAt = time.UnixMilli(created)
+	}
 	return &p, nil
 }
 
@@ -528,6 +537,15 @@ func (s *Store) SaveExamEssayScores(paperID, studentID string, essayScores map[s
 		return sql.ErrNoRows
 	}
 	return nil
+}
+
+// DeleteExamSubmission removes one student's submission after a teacher
+// reopens the paper, so a restart does not resurrect the old locked row.
+func (s *Store) DeleteExamSubmission(paperID, studentID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM exam_submissions WHERE paper_id = ? AND student_id = ?`, paperID, studentID)
+	return err
 }
 
 func (s *Store) LoadExamSubmissions(paperID string) ([]core.ExamSubmission, error) {

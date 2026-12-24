@@ -163,11 +163,16 @@ type App struct {
 	pendingFrame     *core.VideoFrame
 	frameScheduled   atomic.Bool
 
-	activePaper   *core.ExamPaper
-	examAnswers   map[string]string
-	lastChatCount int
-	examResult    *core.ExamSubmission
-	recentNotices []string
+	activePaper       *core.ExamPaper
+	examAnswers       map[string]string
+	lastChatCount     int
+	examResult        *core.ExamSubmission
+	examReopened      bool
+	examSubmitting    bool
+	examDeadline      time.Time
+	examDeadlinePaper string
+	examTimer         *time.Timer
+	recentNotices     []string
 
 	toastSender  string
 	toastText    string
@@ -423,6 +428,14 @@ func (a *App) OpenMode(m int) {
 	a.mode = m
 	if m == ModeExam {
 		a.loadActivePaper()
+		if a.activePaper != nil && a.examDeadlinePaper != a.activePaper.ID {
+			a.examDeadlinePaper = a.activePaper.ID
+			a.examDeadline = time.Time{}
+			if a.activePaper.DurationSec > 0 {
+				a.examDeadline = time.Now().Add(time.Duration(a.activePaper.DurationSec) * time.Second)
+			}
+			a.scheduleExamDeadlineLocked(a.activePaper.ID)
+		}
 	} else if m == ModeCheckIn {
 		a.checkInSubmitted = false
 	}

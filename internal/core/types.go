@@ -219,6 +219,7 @@ type ExamPaper struct {
 	ID          string         `json:"id"`
 	Title       string         `json:"title"`
 	DurationSec int            `json:"duration_sec"`
+	PublishedAt time.Time      `json:"published_at,omitempty"`
 	Questions   []ExamQuestion `json:"questions"`
 }
 

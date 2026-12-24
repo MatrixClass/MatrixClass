@@ -37,6 +37,12 @@ func (a *App) buildExamView(c *ui.Context, pal theme.Palette) {
 			ui.Text(c, "教师端暂未下发随堂测验试卷。").FontSize(13).TextColor(pal.TextMuted)
 			return
 		}
+		a.mu.Lock()
+		locked := a.examLockedLocked(time.Now())
+		submitting := a.examSubmitting
+		reopened := a.examReopened
+		deadline := a.examDeadline
+		a.mu.Unlock()
 
 		ui.Scroll(c.Key("student-exam-scroll")).Grow(1).FillWidth().ScrollbarAxes(false, true).Scrollbars(true).KeepScrollbars(true).Children(func() {
 			ui.Column(c).FillWidth().Gap(10).Children(func() {
@@ -59,11 +65,11 @@ func (a *App) buildExamView(c *ui.Context, pal theme.Palette) {
 									if selected {
 										lbl = "✓ " + opt
 									}
-									btn := ui.Button(c, lbl).Padding(4, 10).Radius(2)
+									btn := ui.Button(c, lbl).Padding(4, 10).Radius(2).Disabled(locked)
 									if selected {
 										btn.Background(pal.Selection).Border(1, pal.Accent)
 									}
-									if btn.Clicked() {
+									if btn.Clicked() && !locked {
 										if q.Kind == core.QuestionMulti {
 											a.examAnswers[q.ID] = toggleExamAnswer(cur, opt)
 										} else {
@@ -77,8 +83,8 @@ func (a *App) buildExamView(c *ui.Context, pal theme.Palette) {
 							}
 						} else {
 							val := cur
-							inp := ui.TextInput(c, &val).FillWidth().Placeholder("请输入作答...")
-							if inp.Changed() {
+							inp := ui.TextInput(c, &val).FillWidth().Placeholder("请输入作答...").Disabled(locked)
+							if inp.Changed() && !locked {
 								a.examAnswers[q.ID] = val
 							}
 						}
@@ -88,13 +94,25 @@ func (a *App) buildExamView(c *ui.Context, pal theme.Palette) {
 		})
 
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			if ui.PrimaryButton(c, "提交答卷").Padding(6, 18).Clicked() {
+			if ui.PrimaryButton(c, "提交答卷").Padding(6, 18).Disabled(locked || submitting).Clicked() {
 				a.SubmitExam()
 			}
-			if a.examResult != nil {
+			switch {
+			case reopened:
+				ui.Badge(c, "教师已解锁 · 可修改后重新提交").Background(pal.Selection).TextColor(pal.Text)
+			case locked && a.examResult != nil:
 				// Papers arrive without answer keys, so the score is computed
 				// by the teacher; don't show a misleading local score.
 				ui.Badge(c, "已提交 · 由教师评分").Background(pal.Selection).TextColor(pal.Text)
+			case locked:
+				ui.Badge(c, "考试时间已到 · 已自动交卷").Background(pal.Selection).TextColor(pal.Text)
+			case !deadline.IsZero():
+				remaining := time.Until(deadline)
+				if remaining < 0 {
+					remaining = 0
+				}
+				total := int(remaining.Round(time.Second).Seconds())
+				ui.Badge(c, fmt.Sprintf("剩余 %02d:%02d", total/60, total%60)).Background(pal.Selection).TextColor(pal.Text)
 			}
 		})
 	})
@@ -158,10 +176,30 @@ func examKindLabel(kind core.QuestionKind) string {
 }
 
 func (a *App) submitExamAnswers() {
+	a.submitExamAnswersAtDeadline(false)
+}
+
+// submitExamAnswersAtDeadline sends the current answers. The deadline timer
+// passes allowExpired=true so auto-collection still runs at the exact deadline,
+// while manual clicks after the deadline remain blocked.
+func (a *App) submitExamAnswersAtDeadline(allowExpired bool) {
 	a.loadActivePaper()
-	if a.activePaper == nil || a.opts.Exam == nil {
+	a.mu.Lock()
+	if a.activePaper == nil || a.opts.Exam == nil || a.examSubmitting {
+		a.mu.Unlock()
 		return
 	}
+	if allowExpired {
+		if a.examResult != nil && !a.examReopened {
+			a.mu.Unlock()
+			return
+		}
+	} else if a.examLockedLocked(time.Now()) {
+		a.mu.Unlock()
+		return
+	}
+	a.examSubmitting = true
+	paperID := a.activePaper.ID
 	ans := make(map[string][]string, len(a.examAnswers))
 	keys := make([]string, 0, len(a.examAnswers))
 	for k := range a.examAnswers {
@@ -173,18 +211,33 @@ func (a *App) submitExamAnswers() {
 			ans[k] = parts
 		}
 	}
+	a.mu.Unlock()
+
 	sub := a.opts.Exam.SubmitAnswer(core.ExamSubmission{
-		PaperID:   a.activePaper.ID,
+		PaperID:   paperID,
 		StudentID: a.studentID,
 		Answers:   ans,
 		Submitted: time.Now(),
 	})
 	if err := a.sendControl(protocol.MsgExamAnswer, sub); err != nil {
+		a.mu.Lock()
+		a.examSubmitting = false
 		a.statusNote = "测验提交失败，请重试: " + err.Error()
+		a.mu.Unlock()
 		return
 	}
-	a.examResult = &sub
+	a.mu.Lock()
+	if a.examTimer != nil {
+		a.examTimer.Stop()
+		a.examTimer = nil
+	}
+	subCopy := sub
+	a.examResult = &subCopy
+	a.examReopened = false
+	a.examSubmitting = false
 	a.statusNote = "测验已提交，等待教师评分"
+	a.mu.Unlock()
+	a.Invalidate()
 }
 
 func (a *App) loadActivePaper() {
@@ -198,3 +251,78 @@ func (a *App) loadActivePaper() {
 }
 
 func (a *App) ExamResult() *core.ExamSubmission { return a.examResult }
+
+// HandleExamPublished is called when the teacher distributes a paper. A new
+// paper id resets answers/result; receiving the same paper again (for example
+// after a reconnect) keeps existing progress.
+func (a *App) HandleExamPublished(paper core.ExamPaper) {
+	a.mu.Lock()
+	if a.activePaper == nil || a.activePaper.ID != paper.ID {
+		a.examAnswers = make(map[string]string)
+		a.examResult = nil
+		a.examReopened = false
+		a.examSubmitting = false
+	}
+	p := paper
+	a.activePaper = &p
+	a.examDeadlinePaper = paper.ID
+	a.examDeadline = time.Time{}
+	if paper.DurationSec > 0 {
+		// Compute the local deadline from the receive time so a wrong student
+		// machine clock cannot extend or shorten the exam unexpectedly.
+		a.examDeadline = time.Now().Add(time.Duration(paper.DurationSec) * time.Second)
+	}
+	a.scheduleExamDeadlineLocked(paper.ID)
+	a.mu.Unlock()
+	a.OpenMode(ModeExam)
+	a.Invalidate()
+}
+
+// ReopenExam clears the local submitted state after the teacher unlocks this
+// student, allowing the answers to be edited and submitted again.
+func (a *App) ReopenExam(paperID string) {
+	a.mu.Lock()
+	if a.activePaper == nil || (paperID != "" && a.activePaper.ID != paperID) {
+		a.mu.Unlock()
+		return
+	}
+	a.examResult = nil
+	a.examReopened = true
+	a.examSubmitting = false
+	a.statusNote = "教师已解锁本科目，可修改后重新提交"
+	a.mu.Unlock()
+	a.Invalidate()
+}
+
+func (a *App) scheduleExamDeadlineLocked(paperID string) {
+	if a.examTimer != nil {
+		a.examTimer.Stop()
+		a.examTimer = nil
+	}
+	if paperID == "" || a.examDeadline.IsZero() {
+		return
+	}
+	delay := time.Until(a.examDeadline)
+	if delay < 0 {
+		delay = 0
+	}
+	a.examTimer = time.AfterFunc(delay, func() {
+		a.mu.Lock()
+		due := a.activePaper != nil && a.activePaper.ID == paperID &&
+			a.examResult == nil && !a.examReopened && !a.examSubmitting
+		a.mu.Unlock()
+		if due {
+			a.submitExamAnswersAtDeadline(true)
+		}
+	})
+}
+
+func (a *App) examLockedLocked(now time.Time) bool {
+	if a.examReopened {
+		return false
+	}
+	if a.examResult != nil {
+		return true
+	}
+	return !a.examDeadline.IsZero() && !now.Before(a.examDeadline)
+}

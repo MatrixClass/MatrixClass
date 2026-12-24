@@ -85,6 +85,7 @@ const (
 	MsgExamPublish MsgType = 60
 	MsgExamAnswer  MsgType = 61
 	MsgExamResult  MsgType = 62
+	MsgExamReopen  MsgType = 68
 )
 
 var (

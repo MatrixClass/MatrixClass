@@ -140,6 +140,7 @@ func (a *App) buildExamStatsTab(c *ui.Context, pal theme.Palette) {
 				if len(subs) > 0 {
 					ui.Text(c, "学生答卷明细").FontSize(12).Bold()
 					for _, sub := range subs {
+						sub := sub
 						subLabel := sub.StudentID
 						for _, st := range a.listStudents() {
 							if st.ID == sub.StudentID {
@@ -153,6 +154,9 @@ func (a *App) buildExamStatsTab(c *ui.Context, pal theme.Palette) {
 						ui.Row(c).Key("sub-"+sub.StudentID).Padding(4, 8).Background(pal.Canvas).Border(1, pal.CardBorder).Radius(2).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, subLabel).FontSize(12).Grow(1)
 							ui.Text(c, fmt.Sprintf("%d / %d 分", sub.Score, sub.MaxScore)).FontSize(12).Bold()
+							if ui.Button(c, "解锁重交").Padding(2, 8).Clicked() {
+								a.reopenExamSubmission(paper.ID, sub.StudentID)
+							}
 						})
 					}
 				}
@@ -182,6 +186,7 @@ func (a *App) publishExam() {
 		ID:          fmt.Sprintf("exam-%d", time.Now().Unix()),
 		Title:       title,
 		DurationSec: int(a.examDurInput) * 60,
+		PublishedAt: time.Now(),
 		Questions:   questions,
 	}
 	a.opts.Exam.PublishPaper(paper)
@@ -261,6 +266,36 @@ func (a *App) exportExamCSV(paperID string) {
 		a.SetStatusNote(note)
 		a.Invalidate()
 	}()
+}
+
+// reopenExamSubmission unlocks one student so they can submit again. The
+// teacher-side submission row is removed both from memory and storage, then a
+// targeted protocol message clears the student's local "already submitted"
+// state while keeping their saved answers editable.
+func (a *App) reopenExamSubmission(paperID, studentID string) {
+	type reopener interface {
+		ReopenSubmission(paperID, studentID string) error
+	}
+	r, ok := a.opts.Exam.(reopener)
+	if !ok {
+		a.statusNote = "当前考试服务不支持解锁重交"
+		return
+	}
+	if err := r.ReopenSubmission(paperID, studentID); err != nil {
+		a.statusNote = "解锁失败: " + err.Error()
+		return
+	}
+	persistErr := error(nil)
+	if a.store != nil {
+		persistErr = a.store.DeleteExamSubmission(paperID, studentID)
+	}
+	a.sendControlEnvelope(protocol.MsgExamReopen, map[string]string{"paper_id": paperID}, []string{studentID})
+	if persistErr != nil {
+		a.statusNote = "已解锁，但清理持久化答卷失败: " + persistErr.Error()
+	} else {
+		a.statusNote = "已解锁该学生，可重新提交答卷"
+	}
+	a.Invalidate()
 }
 
 func examKindDisplay(kind string) string {

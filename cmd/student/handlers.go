@@ -267,7 +267,18 @@ func (rt *Runtime) wireHandlers() {
 			var paper core.ExamPaper
 			if err := json.Unmarshal(env.Payload, &paper); err == nil {
 				rt.Exam.PublishPaper(paper)
-				rt.App.OpenMode(student.ModeExam)
+				if active := rt.Exam.GetActivePaper(); active != nil {
+					rt.App.HandleExamPublished(*active)
+				} else {
+					rt.App.OpenMode(student.ModeExam)
+				}
+			}
+		case protocol.MsgExamReopen:
+			var req struct {
+				PaperID string `json:"paper_id"`
+			}
+			if err := json.Unmarshal(env.Payload, &req); err == nil {
+				rt.App.ReopenExam(req.PaperID)
 			}
 		case protocol.MsgHomeworkCollectStart:
 			rt.App.OpenHomeworkSubmitWindow()

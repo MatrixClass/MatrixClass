@@ -193,8 +193,13 @@ func (rt *Runtime) wireHandlers() {
 				}
 				sub.StudentID = studentID
 				// Persist the server-graded result, not the student's
-				// self-reported score.
-				graded := rt.Exam.SubmitAnswer(sub)
+				// self-reported score. Submissions are single-shot unless the
+				// teacher reopened the student, and late answers are rejected.
+				graded, err := rt.Exam.SubmitAnswerChecked(sub, time.Now())
+				if err != nil {
+					log.Printf("reject exam answer from %s: %v", studentID, err)
+					break
+				}
 				if rt.Store != nil {
 					_ = rt.Store.SaveExamSubmission(graded)
 				}
