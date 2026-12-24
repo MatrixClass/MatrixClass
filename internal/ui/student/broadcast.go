@@ -5,6 +5,7 @@ import (
 	"log"
 	"math"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,11 +48,11 @@ func (a *App) UpdateVideoFrame(frame *core.VideoFrame) {
 }
 
 func (a *App) applyVideoFrameLocked(frame *core.VideoFrame) {
+	// screenIndex 缺省为 0：旧版教师端只发一个流，画面照旧落在主窗口。
+	idx := normalizeScreenIndex(frame.ScreenIndex)
 	if len(frame.NV12Y) > 0 && len(frame.NV12UV) > 0 {
-		if a.videoBitmap == nil {
-			a.videoBitmap = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, frame.Width, frame.Height)))
-		}
-		a.videoBitmap.UpdateYUV(&ui.YUVImage{
+		bmp := a.screenBitmapLocked(idx, frame.Width, frame.Height)
+		bmp.UpdateYUV(&ui.YUVImage{
 			Format:  ui.NV12,
 			Width:   frame.Width,
 			Height:  frame.Height,
@@ -65,11 +66,7 @@ func (a *App) applyVideoFrameLocked(frame *core.VideoFrame) {
 			Stride: frame.Width * 4,
 			Rect:   image.Rect(0, 0, frame.Width, frame.Height),
 		}
-		if a.videoBitmap == nil {
-			a.videoBitmap = ui.NewBitmap(rgba)
-		} else {
-			a.videoBitmap.Update(rgba)
-		}
+		a.screenBitmapLocked(idx, frame.Width, frame.Height).Update(rgba)
 	}
 }
 
@@ -80,10 +77,22 @@ func (a *App) StopBroadcast() {
 	a.broadcastWatchSeq++
 	a.broadcastHealth = core.BroadcastHealth{}
 	a.mu.Unlock()
+	a.clearBroadcastDisplays()
 	a.ShowFloatingBar()
 }
 
+// StartBroadcast starts the viewer for a legacy single-screen broadcast.
 func (a *App) StartBroadcast(windowed bool) {
+	a.mu.Lock()
+	a.broadcastScreens = nil
+	a.broadcastForce = false
+	a.mu.Unlock()
+	a.startBroadcastView(windowed)
+}
+
+// startBroadcastView switches the student into the broadcast viewer. Multi
+// display windows and forced full screen are handled by the caller.
+func (a *App) startBroadcastView(windowed bool) {
 	a.mu.Lock()
 	a.broadcastWindow = windowed
 	a.broadcastActive = true
@@ -92,7 +101,11 @@ func (a *App) StartBroadcast(windowed bool) {
 	a.broadcastWatchSeq++
 	watchSeq := a.broadcastWatchSeq
 	a.mode = ModeBroadcast
-	a.statusNote = "正在接收教师端屏幕广播"
+	if a.broadcastForce {
+		a.statusNote = "正在接收教师端屏幕广播（强制全屏，教师端结束前无法退出）"
+	} else {
+		a.statusNote = "正在接收教师端屏幕广播"
+	}
 	w := a.win
 	a.mu.Unlock()
 	go a.watchBroadcastStaleness(watchSeq)
@@ -143,6 +156,7 @@ func (a *App) SetBroadcastHealth(h core.BroadcastHealth) {
 // The underlying video stream is shared with screen broadcast, but the UI mode
 // remains distinct so a network theatre session is not presented as a broadcast.
 func (a *App) StartTheatre(windowed bool) {
+	a.clearBroadcastDisplays()
 	a.mu.Lock()
 	a.broadcastWindow = windowed
 	a.broadcastActive = false
@@ -226,6 +240,11 @@ func (a *App) SetTheatreState(state core.TheatreState) {
 
 func (a *App) SetBroadcastWindowed(windowed bool) {
 	a.mu.Lock()
+	if a.broadcastForce {
+		// 强制全屏下教师端不允许退回窗口模式，避免学生把广播拖到一边。
+		a.mu.Unlock()
+		return
+	}
 	a.broadcastWindow = windowed
 	w := a.win
 	a.mu.Unlock()
@@ -242,44 +261,52 @@ func (a *App) buildBroadcastView(c *ui.Context, pal theme.Palette) {
 	broadcastActive := a.broadcastActive
 	health := a.broadcastHealth
 	lastFrame := a.lastFrameAt
+	forced := a.broadcastForce && viewMode == ModeBroadcast
+	screens := a.screenPlanLocked()
 	a.mu.Unlock()
 	stale := viewMode == ModeBroadcast && broadcastActive && !lastFrame.IsZero() && time.Since(lastFrame) > broadcastStaleAfter
 	ui.Column(c).Fill().Background(pal.TheatreBg).Children(func() {
-		ui.Row(c).FillWidth().Padding(6, 12).Background(pal.ChromeBar).AlignItems(ui.Center).Gap(8).DragWindow().Children(func() {
-			a.mu.Lock()
-			mode := a.mode
-			a.mu.Unlock()
-			title := "屏幕广播"
-			if mode == ModeTheatre {
-				title = "网络影院"
-			}
-			ui.Text(c, title).FontSize(12).Bold().TextColor(pal.Text)
-			if a.broadcastWindow {
-				ui.Badge(c, "窗口模式").Background(pal.Selection).TextColor(pal.Text)
-			} else {
-				ui.Badge(c, "全屏演示").Background(pal.Selection).TextColor(pal.Text)
-			}
+		if forced {
+			// 强制全屏：没有标题栏和按钮，学生无法缩放、切换或返回悬浮条，
+			// 只能等教师端结束广播。右下角留一行提示，避免像卡死。
 			ui.Spacer(c)
-			if ui.Button(c, "切换窗口/全屏").Padding(3, 8).Clicked() {
+		} else {
+			ui.Row(c).FillWidth().Padding(6, 12).Background(pal.ChromeBar).AlignItems(ui.Center).Gap(8).DragWindow().Children(func() {
 				a.mu.Lock()
-				a.broadcastWindow = !a.broadcastWindow
+				mode := a.mode
 				a.mu.Unlock()
-				a.syncWindow()
-			}
-			handLabel := "举手"
-			if a.handRaised {
-				handLabel = "取消举手"
-			}
-			if ui.Button(c, handLabel).Padding(3, 8).Clicked() {
-				a.ToggleHandRaise()
-			}
-			if ui.Button(c, "返回悬浮条").Padding(3, 8).Clicked() {
-				a.mu.Lock()
-				a.mode = ModeBar
-				a.mu.Unlock()
-				a.syncWindow()
-			}
-		})
+				title := "屏幕广播"
+				if mode == ModeTheatre {
+					title = "网络影院"
+				}
+				ui.Text(c, title).FontSize(12).Bold().TextColor(pal.Text)
+				if a.broadcastWindow {
+					ui.Badge(c, "窗口模式").Background(pal.Selection).TextColor(pal.Text)
+				} else {
+					ui.Badge(c, "全屏演示").Background(pal.Selection).TextColor(pal.Text)
+				}
+				ui.Spacer(c)
+				if ui.Button(c, "切换窗口/全屏").Padding(3, 8).Clicked() {
+					a.mu.Lock()
+					a.broadcastWindow = !a.broadcastWindow
+					a.mu.Unlock()
+					a.syncWindow()
+				}
+				handLabel := "举手"
+				if a.handRaised {
+					handLabel = "取消举手"
+				}
+				if ui.Button(c, handLabel).Padding(3, 8).Clicked() {
+					a.ToggleHandRaise()
+				}
+				if ui.Button(c, "返回悬浮条").Padding(3, 8).Clicked() {
+					a.mu.Lock()
+					a.mode = ModeBar
+					a.mu.Unlock()
+					a.syncWindow()
+				}
+			})
+		}
 
 		ui.Column(c).Grow(1).FillWidth().Center().Padding(12).Children(func() {
 			if viewMode == ModeBroadcast && broadcastActive && !health.Healthy && health.Message != "" && health.Message != "等待首帧" {
@@ -325,13 +352,25 @@ func (a *App) buildBroadcastView(c *ui.Context, pal theme.Palette) {
 				return
 			}
 			a.mu.Lock()
-			bmp := a.videoBitmap
+			bmp := a.screenBitmaps[a.mainScreenIndexLocked()]
+			if bmp == nil {
+				bmp = a.videoBitmap
+			}
+			forcedForHint := a.broadcastForce && viewMode == ModeBroadcast
 			a.mu.Unlock()
 			if bmp != nil {
 				ui.Image(c, bmp).Fill().Fit(ui.Contain).Radius(2)
 			} else {
 				ui.Text(c, "等待教师端屏幕或网络影院画面...").FontSize(14).TextColor(ui.Hex("#D4D4D4"))
 				ui.Text(c, "当前无视频信号").FontSize(12).TextColor(ui.Hex("#8E8E8E"))
+			}
+			if forcedForHint {
+				hint := "教师端正在全屏广播，结束后自动回到悬浮条"
+				if len(screens) > 1 {
+					hint = "教师端正在多屏全屏广播（共 " + strconv.Itoa(len(screens)) + " 屏），结束后自动回到悬浮条"
+				}
+				ui.Badge(c, hint).Padding(4, 10).Radius(4).
+					Background(ui.Hex("#3A3A3A")).TextColor(ui.Hex("#D4D4D4")).FontSize(12)
 			}
 		})
 	})
@@ -340,5 +379,5 @@ func (a *App) buildBroadcastView(c *ui.Context, pal theme.Palette) {
 func (a *App) HasVideoFrame() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.videoBitmap != nil
+	return a.videoBitmap != nil || len(a.screenBitmaps) > 0
 }

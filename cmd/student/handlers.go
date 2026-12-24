@@ -133,7 +133,7 @@ func (rt *Runtime) wireHandlers() {
 		case protocol.MsgBroadcastStart:
 			var cfg core.BroadcastConfig
 			_ = json.Unmarshal(env.Payload, &cfg)
-			rt.App.StartBroadcast(cfg.Mode == core.BroadcastWindowed)
+			rt.App.StartBroadcastWithConfig(cfg)
 		case protocol.MsgBroadcastStop:
 			rt.App.StopBroadcast()
 		case protocol.MsgBroadcastStatus:

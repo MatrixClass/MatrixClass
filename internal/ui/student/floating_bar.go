@@ -139,7 +139,7 @@ func (a *App) buildFloatingBarView(c *ui.Context, pal theme.Palette) {
 			a.barIconButton(c, pal, "消息", theme.IconChat, false, func() {
 				a.OpenMode(ModeChat)
 			})
-			if a.videoBitmap != nil && a.broadcastActive {
+			if (a.videoBitmap != nil || len(a.screenBitmaps) > 0) && a.broadcastActive {
 				a.barIconButton(c, pal, "广播", theme.IconBroadcast, false, func() {
 					a.mu.Lock()
 					a.mode = ModeBroadcast

@@ -43,8 +43,11 @@ type Options struct {
 	NetworkConfigPath       string
 	OnNetworkConfigComplete func(transport.NetworkConfig)
 	// Trust stores the pinned teacher fingerprint; nil hides the setting.
-	Trust    *transport.FileTrust
-	Services Services
+	Trust *transport.FileTrust
+	// FocusGuard swallows Alt+Tab style shortcuts during a forced full-screen
+	// broadcast; nil means the shortcuts are left alone.
+	FocusGuard FocusGuard
+	Services   Services
 }
 
 const (
@@ -152,9 +155,16 @@ type App struct {
 	lastWinCollapsed bool
 	lastWinBcastWin  bool
 	lastWinDocked    bool
+	lastWinForce     bool
 	winSyncedOnce    bool
 
 	videoBitmap       *ui.Bitmap
+	screenBitmaps     map[int]*ui.Bitmap
+	screenWins        map[int]*mygo.Window
+	broadcastScreens  []int
+	broadcastForce    bool
+	focusGuard        FocusGuard
+	focusGuardActive  bool
 	broadcastActive   bool
 	theatrePlayer     *ui.VideoPlayer
 	theatreMedia      string
@@ -212,6 +222,7 @@ func New(opts Options) *App {
 		updateVersion:     opts.Version,
 		updateChecker:     &updates.Checker{},
 		channelPath:       opts.ChannelPath,
+		focusGuard:        opts.FocusGuard,
 		onSetupComplete:   opts.OnSetupComplete,
 		networkConfigPath: opts.NetworkConfigPath,
 		networkConfig:     transport.DefaultNetworkConfig(),
@@ -284,6 +295,8 @@ func (a *App) Close() error {
 	homeworkWin := a.homeworkSubmitWin
 	exitWin := a.exitPasswordWin
 	settingsWin := a.settingsWin
+	screenWins := a.screenWins
+	a.screenWins = nil
 	a.toastWin = nil
 	a.connectionNoticeWin = nil
 	a.fileReceiveWin = nil
@@ -303,6 +316,12 @@ func (a *App) Close() error {
 			w.Destroy()
 		}
 	}
+	for _, w := range screenWins {
+		if w != nil {
+			w.Destroy()
+		}
+	}
+	a.setFocusGuard(false)
 	if settingsWin != nil {
 		settingsWin.Destroy()
 	}
@@ -516,15 +535,17 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 	collapsed := a.barCollapsed
 	bcastWin := a.broadcastWindow
 	docked := a.barDocked
+	forced := a.broadcastForce && (mode == ModeBroadcast || mode == ModeTheatre)
 	firstSync := !a.winSyncedOnce
 	prevMode := a.lastWinMode
-	changed := firstSync || a.lastWinMode != mode || a.lastWinCollapsed != collapsed || a.lastWinBcastWin != bcastWin || a.lastWinDocked != docked
+	changed := firstSync || a.lastWinMode != mode || a.lastWinCollapsed != collapsed || a.lastWinBcastWin != bcastWin || a.lastWinDocked != docked || a.lastWinForce != forced
 	if changed {
 		a.winSyncedOnce = true
 		a.lastWinMode = mode
 		a.lastWinCollapsed = collapsed
 		a.lastWinBcastWin = bcastWin
 		a.lastWinDocked = docked
+		a.lastWinForce = forced
 	}
 	a.mu.Unlock()
 
@@ -544,8 +565,25 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 			w.SetFullScreen(true)
 			w.Focus()
 		case ModeBroadcast:
-			w.SetClosable(true)
+			w.SetClosable(!forced)
 			w.SetAlwaysOnTop(true)
+			if forced {
+				// Forced full screen: no title bar, no close box, no shrinking.
+				// The teacher ends the broadcast; the student cannot.
+				w.SetResizable(false)
+				a.mu.Lock()
+				mainIdx := a.mainScreenIndexLocked()
+				a.mu.Unlock()
+				if mainIdx != 0 {
+					// Teacher broadcast secondary displays only; move this window
+					// onto the first covered display before going full screen.
+					if d := displayForScreenIndex(mainIdx); d.Bounds.Width > 0 {
+						w.SetPosition(d.Bounds.X, d.Bounds.Y)
+					}
+				}
+				w.SetFullScreen(true)
+				break
+			}
 			if bcastWin {
 				w.SetFullScreen(false)
 				w.SetResizable(resizable)
@@ -557,7 +595,7 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 			}
 		case ModeTheatre:
 			w.SetFullScreen(!bcastWin)
-			w.SetClosable(true)
+			w.SetClosable(!forced)
 			w.SetAlwaysOnTop(true)
 			w.SetResizable(resizable)
 			w.SetMinimumSize(480, 320)

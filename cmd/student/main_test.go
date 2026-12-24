@@ -17,6 +17,7 @@ import (
 	"nexlab/internal/control"
 	"nexlab/internal/core"
 	"nexlab/internal/exitpass"
+	"nexlab/internal/media"
 	"nexlab/internal/protocol"
 	"nexlab/internal/ui/student"
 )
@@ -226,5 +227,40 @@ func TestRunUninstallPasswordCheckAcceptsOnlySaltedHash(t *testing.T) {
 	t.Setenv(uninstallPasswordEnv, "classroom-2026")
 	if rc := runUninstallPasswordCheck(path); rc != 3 {
 		t.Fatalf("legacy digest: got %d, want 3", rc)
+	}
+}
+
+func TestStudentDecodeBroadcastPayloadCarriesScreenIndex(t *testing.T) {
+	md, err := media.NewManager(media.ManagerOptions{})
+	if err != nil {
+		t.Fatalf("media manager: %v", err)
+	}
+	defer md.Close()
+	rt := &Runtime{Media: md}
+
+	raw := &core.VideoFrame{
+		Width:  8,
+		Height: 8,
+		Data:   make([]byte, 8*8*4),
+	}
+	encoded, err := md.EncodeFrame(raw, 60)
+	if err != nil {
+		t.Fatalf("encode frame: %v", err)
+	}
+
+	legacy, err := rt.decodeBroadcastPayload(encoded)
+	if err != nil || legacy == nil {
+		t.Fatalf("legacy payload: frame=%v err=%v", legacy, err)
+	}
+	if legacy.ScreenIndex != 0 {
+		t.Fatalf("legacy payload ScreenIndex = %d, want 0", legacy.ScreenIndex)
+	}
+
+	second, err := rt.decodeBroadcastPayload(protocol.EncodeScreenFrame(1, encoded))
+	if err != nil || second == nil {
+		t.Fatalf("multi-screen payload: frame=%v err=%v", second, err)
+	}
+	if second.ScreenIndex != 1 {
+		t.Fatalf("multi-screen payload ScreenIndex = %d, want 1", second.ScreenIndex)
 	}
 }

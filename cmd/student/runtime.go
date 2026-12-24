@@ -154,6 +154,7 @@ func NewRuntimeWithTrust(channel, studentID, studentNo, teacherAddr, recvDir str
 		ChannelPath:            filepath.Join(apppaths.Resolve("").DataDir, "student-channel-id"),
 		NetworkConfigPath:      filepath.Join(apppaths.Resolve("").DataDir, "student-network.json"),
 		Trust:                  trust,
+		FocusGuard:             control.NewFocusGuard(),
 		OnNetworkConfigComplete: func(cfg transport.NetworkConfig) {
 			tr.SetNetworkConfig(cfg)
 			if runtimeRef != nil {
