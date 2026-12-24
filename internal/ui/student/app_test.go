@@ -839,3 +839,107 @@ func TestStudentBroadcastWarningsAndStaleSignal(t *testing.T) {
 		t.Fatalf("broadcast health not cleared on stop: %+v", h)
 	}
 }
+
+func TestStudentFirstRunSetupAsksOnceForChannelAndTeacherIP(t *testing.T) {
+	dir := t.TempDir()
+	opts := Options{
+		ChannelPath:       filepath.Join(dir, "student-channel-id"),
+		NetworkConfigPath: filepath.Join(dir, "student-network.json"),
+		ExitPasswordPath:  filepath.Join(dir, "student-exit-password.sha256"),
+		OnSetupComplete:   func(string) {},
+	}
+	app := New(opts)
+	defer app.Close()
+	if !app.InitialSetupRequired() {
+		t.Fatal("a fresh install must ask for the channel once")
+	}
+	app.EnsureExitPasswordConfigured()
+
+	app.channelInput = "007"
+	app.teacherIP = "192.168.5.20"
+	app.exitPasswordInput = "secret-123"
+	app.exitPasswordConfirm = "secret-123"
+	tester := ui.NewTester(app.ExitPasswordView, 420, 420)
+	tester.Frame()
+	if !tester.HasText("首次启动：设置学生端参数") {
+		t.Fatal("expected the first run dialog")
+	}
+	if err := tester.Click("保存并连接"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if app.InitialSetupRequired() {
+		t.Fatalf("setup should be finished, error=%q", app.exitPasswordError)
+	}
+
+	reopened := New(opts)
+	defer reopened.Close()
+	if reopened.Channel() != "7" {
+		t.Fatalf("channel = %q, want 7", reopened.Channel())
+	}
+	if reopened.NetworkConfig().TeacherIP != "192.168.5.20" {
+		t.Fatalf("teacher ip = %q, want 192.168.5.20", reopened.NetworkConfig().TeacherIP)
+	}
+	if reopened.InitialSetupRequired() {
+		t.Fatal("the second start must not ask again")
+	}
+}
+
+func TestStudentFirstRunSetupLeavesDiscoveryWhenAddressBlank(t *testing.T) {
+	dir := t.TempDir()
+	netPath := filepath.Join(dir, "student-network.json")
+	setups := 0
+	opts := Options{
+		ChannelPath:       filepath.Join(dir, "student-channel-id"),
+		NetworkConfigPath: netPath,
+		ExitPasswordPath:  filepath.Join(dir, "student-exit-password.sha256"),
+		OnSetupComplete:   func(string) { setups++ },
+	}
+	app := New(opts)
+	defer app.Close()
+	if !app.InitialSetupRequired() {
+		t.Fatal("a fresh install must ask for the channel once")
+	}
+	app.EnsureExitPasswordConfigured()
+
+	app.channelInput = "12"
+	app.exitPasswordInput = "secret-123"
+	app.exitPasswordConfirm = "secret-123"
+	tester := ui.NewTester(app.ExitPasswordView, 420, 420)
+	tester.Frame()
+	if err := tester.Click("保存并连接"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if setups != 1 {
+		t.Fatalf("blank address should connect through the setup callback once, got %d", setups)
+	}
+	if app.NetworkConfig().TeacherIP != "" {
+		t.Fatalf("blank address must keep auto discovery, got %q", app.NetworkConfig().TeacherIP)
+	}
+	if _, err := os.Stat(netPath); !os.IsNotExist(err) {
+		t.Fatal("blank address should not write a network config file")
+	}
+}
+
+func TestStudentFirstRunSetupRejectsInvalidTeacherIP(t *testing.T) {
+	app := New(Options{ChannelPath: filepath.Join(t.TempDir(), "student-channel-id")})
+	defer app.Close()
+	app.EnsureExitPasswordConfigured()
+	app.channelInput = "3"
+	app.teacherIP = "not-an-ip"
+	app.exitPasswordInput = "secret-123"
+	app.exitPasswordConfirm = "secret-123"
+	tester := ui.NewTester(app.ExitPasswordView, 420, 420)
+	tester.Frame()
+	if err := tester.Click("保存并连接"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if !app.InitialSetupRequired() {
+		t.Fatal("an invalid address must keep the dialog open")
+	}
+	if !tester.HasText("请填写有效的教师机局域网 IPv4 地址，或留空自动发现") {
+		t.Fatalf("expected an address error, texts=%v", tester.Texts())
+	}
+}

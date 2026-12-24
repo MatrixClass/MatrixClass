@@ -179,6 +179,24 @@ func (a *App) saveChannel(raw string) error {
 	return nil
 }
 
+// saveSetupTeacherIP stores the optional teacher address typed on the first run
+// dialog. Leaving it blank keeps auto-discovery, and it only reports changed
+// when the value really differs so first runs still connect exactly once.
+func (a *App) saveSetupTeacherIP() (bool, error) {
+	a.mu.Lock()
+	ip := strings.TrimSpace(a.teacherIP)
+	cfg := a.networkConfig
+	a.mu.Unlock()
+	if ip == cfg.TeacherIP {
+		return false, nil
+	}
+	cfg.TeacherIP = ip
+	if err := a.ApplyNetworkConfig(cfg); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (a *App) InitialSetupRequired() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -309,8 +327,8 @@ func (a *App) showPasswordWindow(mode string) {
 		windowHeight := 250
 		minWindowHeight := 220
 		if setup {
-			windowHeight = 380
-			minWindowHeight = 340
+			windowHeight = 420
+			minWindowHeight = 380
 		}
 		if w == nil {
 			w = mygo.NewWindow(mygo.WindowOptions{
@@ -357,6 +375,7 @@ func (a *App) ExitPasswordView(c *ui.Context) {
 			ui.Text(c, "首次启动：设置学生端参数").FontSize(17).Bold()
 			ui.Text(c, "设置频道 ID 和学生端退出密码后才会连接教师端。").FontSize(12).TextColor(theme.GetPalette(false).TextMuted)
 			ui.TextInput(c, &a.channelInput).Placeholder("频道 ID（仅数字）").FillWidth().AutoFocus()
+			ui.TextInput(c, &a.teacherIP).Placeholder("教师机 IP（可选，留空自动发现）").FillWidth()
 			ui.TextInput(c, &a.exitPasswordInput).Password().Placeholder("设置退出密码").FillWidth()
 			ui.TextInput(c, &a.exitPasswordConfirm).Password().Placeholder("再次输入退出密码").FillWidth()
 			if a.trust != nil {
@@ -369,11 +388,14 @@ func (a *App) ExitPasswordView(c *ui.Context) {
 					a.exitPasswordError = err.Error()
 				} else if err := a.saveChannel(a.channelInput); err != nil {
 					a.exitPasswordError = err.Error()
+				} else if changed, err := a.saveSetupTeacherIP(); err != nil {
+					a.exitPasswordError = err.Error()
 				} else if err := a.saveExitPassword(a.exitPasswordInput); err != nil {
 					a.exitPasswordError = "保存失败: " + err.Error()
 				} else {
 					a.passwordMode = passwordModeExit
-					if a.onSetupComplete != nil {
+					// 改过教师机 IP 时 ApplyNetworkConfig 已经触发重连，别再连一次。
+					if !changed && a.onSetupComplete != nil {
 						a.onSetupComplete(a.channel)
 					}
 					a.closeExitPasswordWindow()
