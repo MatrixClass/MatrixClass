@@ -210,6 +210,19 @@ func (a *App) applyLocked(locked bool, message string, notifyControl bool) {
 			a.syncWindowOnMain(w, true, locked)
 		})
 	}
+	// The lock screen owns the offline hint and the unlock-password prompt, so
+	// the centered reconnect notice must stay hidden while locked and come
+	// back if the screen unlocks while still offline.
+	if locked {
+		a.hideConnectionNotice()
+	} else {
+		a.mu.Lock()
+		disconnected := !a.connected
+		a.mu.Unlock()
+		if disconnected {
+			a.showConnectionNotice()
+		}
+	}
 }
 
 // unlockFallbackAvailable reports whether the operator password fallback (the

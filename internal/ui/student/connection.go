@@ -46,9 +46,14 @@ func (a *App) showConnectionNotice() {
 	mainWin.Update(func() {
 		a.mu.Lock()
 		notice := a.connectionNoticeWin
-		stale := a.connected || a.lifecycleClosed
+		stale := a.connected || a.lifecycleClosed || a.screenLocked
 		a.mu.Unlock()
 		if stale {
+			// The lock screen carries its own offline hint; a centered notice
+			// would cover the unlock-password prompt.
+			if notice != nil {
+				notice.Hide()
+			}
 			return
 		}
 		const noticeW, noticeH = 460, 230
@@ -84,7 +89,7 @@ func (a *App) showConnectionNotice() {
 			notice.Invalidate()
 		}
 		a.mu.Lock()
-		stale = a.connected || a.lifecycleClosed
+		stale = a.connected || a.lifecycleClosed || a.screenLocked
 		a.mu.Unlock()
 		if stale {
 			notice.Hide()
