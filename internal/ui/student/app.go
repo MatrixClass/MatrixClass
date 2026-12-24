@@ -170,6 +170,7 @@ type App struct {
 	examAnswers       map[string]string
 	lastChatCount     int
 	examResult        *core.ExamSubmission
+	examGraded        bool
 	examReopened      bool
 	examSubmitting    bool
 	examDeadline      time.Time

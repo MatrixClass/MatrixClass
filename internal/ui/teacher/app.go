@@ -185,6 +185,10 @@ type App struct {
 	examPointsInput    float64
 	examDraftQuestions []core.ExamQuestion
 	examPublished      bool
+	// Essay grading panel: the submission currently expanded and the raw
+	// points text keyed by studentID -> questionID.
+	gradingSubID     string
+	essayGradeInputs map[string]map[string]string
 
 	// File distribution & collection state
 	distributePath     string

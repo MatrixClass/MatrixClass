@@ -42,6 +42,11 @@ func (a *App) buildExamView(c *ui.Context, pal theme.Palette) {
 		submitting := a.examSubmitting
 		reopened := a.examReopened
 		deadline := a.examDeadline
+		graded := a.examGraded
+		var essayScores map[string]int
+		if graded && a.examResult != nil {
+			essayScores = a.examResult.EssayScores
+		}
 		a.mu.Unlock()
 
 		ui.Scroll(c.Key("student-exam-scroll")).Grow(1).FillWidth().ScrollbarAxes(false, true).Scrollbars(true).KeepScrollbars(true).Children(func() {
@@ -50,7 +55,13 @@ func (a *App) buildExamView(c *ui.Context, pal theme.Palette) {
 					q := q
 					ui.Column(c).Key(q.ID).FillWidth().Padding(10).Radius(3).Background(pal.Card).Border(1, pal.CardBorder).Gap(6).Children(func() {
 						kindLabel := examKindLabel(q.Kind)
-						ui.Text(c, fmt.Sprintf("%d. [%s] %s (%d分)", idx+1, kindLabel, q.Prompt, q.Points)).FontSize(13).Bold()
+						header := fmt.Sprintf("%d. [%s] %s (%d分)", idx+1, kindLabel, q.Prompt, q.Points)
+						if q.Kind == core.QuestionEssay {
+							if pts, ok := essayScores[q.ID]; ok {
+								header += fmt.Sprintf(" · 得分 %d 分", pts)
+							}
+						}
+						ui.Text(c, header).FontSize(13).Bold()
 						cur := a.examAnswers[q.ID]
 						options := q.Options
 						if q.Kind == core.QuestionBool && len(options) == 0 {
@@ -102,8 +113,12 @@ func (a *App) buildExamView(c *ui.Context, pal theme.Palette) {
 				ui.Badge(c, "教师已解锁 · 可修改后重新提交").Background(pal.Selection).TextColor(pal.Text)
 			case locked && a.examResult != nil:
 				// Papers arrive without answer keys, so the score is computed
-				// by the teacher; don't show a misleading local score.
-				ui.Badge(c, "已提交 · 由教师评分").Background(pal.Selection).TextColor(pal.Text)
+				// by the teacher. Once a grade comes back, show it.
+				grade := "已提交 · 由教师评分"
+				if graded {
+					grade = fmt.Sprintf("已评分 · 得分 %d / %d", a.examResult.Score, a.examResult.MaxScore)
+				}
+				ui.Badge(c, grade).Background(pal.Selection).TextColor(pal.Text)
 			case locked:
 				ui.Badge(c, "考试时间已到 · 已自动交卷").Background(pal.Selection).TextColor(pal.Text)
 			case !deadline.IsZero():
@@ -235,6 +250,7 @@ func (a *App) submitExamAnswersAtDeadline(allowExpired bool) {
 	a.examResult = &subCopy
 	a.examReopened = false
 	a.examSubmitting = false
+	a.examGraded = false
 	a.statusNote = "测验已提交，等待教师评分"
 	a.mu.Unlock()
 	a.Invalidate()
@@ -252,6 +268,30 @@ func (a *App) loadActivePaper() {
 
 func (a *App) ExamResult() *core.ExamSubmission { return a.examResult }
 
+// HandleExamResult applies a score pushed by the teacher after grading essay
+// answers. It only updates the student's own pending result for the same
+// paper; unsolicited scores for another paper or a reopened exam are ignored.
+func (a *App) HandleExamResult(result core.ExamSubmission) {
+	a.mu.Lock()
+	if a.activePaper == nil || a.examResult == nil || a.examReopened {
+		a.mu.Unlock()
+		return
+	}
+	if result.PaperID != "" && result.PaperID != a.activePaper.ID {
+		a.mu.Unlock()
+		return
+	}
+	a.examResult.Score = result.Score
+	a.examResult.MaxScore = result.MaxScore
+	if result.EssayScores != nil {
+		a.examResult.EssayScores = result.EssayScores
+	}
+	a.examGraded = true
+	a.statusNote = fmt.Sprintf("教师已评分：%d / %d 分", result.Score, result.MaxScore)
+	a.mu.Unlock()
+	a.Invalidate()
+}
+
 // HandleExamPublished is called when the teacher distributes a paper. A new
 // paper id resets answers/result; receiving the same paper again (for example
 // after a reconnect) keeps existing progress.
@@ -262,6 +302,7 @@ func (a *App) HandleExamPublished(paper core.ExamPaper) {
 		a.examResult = nil
 		a.examReopened = false
 		a.examSubmitting = false
+		a.examGraded = false
 	}
 	p := paper
 	a.activePaper = &p
@@ -289,6 +330,7 @@ func (a *App) ReopenExam(paperID string) {
 	a.examResult = nil
 	a.examReopened = true
 	a.examSubmitting = false
+	a.examGraded = false
 	a.statusNote = "教师已解锁本科目，可修改后重新提交"
 	a.mu.Unlock()
 	a.Invalidate()
