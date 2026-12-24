@@ -514,6 +514,11 @@ func (a *App) buildSidePolicy(c *ui.Context, pal theme.Palette) {
 			ui.Text(c, "网站规则仅适用于已配置学生机代理 "+core.ClassroomProxyAddr+" 的浏览器（HTTP/HTTPS）。").FontSize(11).TextColor(pal.TextMuted)
 			ui.Text(c, "黑屏锁定提示语").FontSize(11).TextColor(pal.TextMuted)
 			ui.TextInput(c, &a.lockMessage)
+			ui.Checkbox(c, &a.lockOnDisconnect, "断线锁屏（失联超时后锁定学生屏幕，恢复自动解锁）")
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "失联超时（秒，5-600）").FontSize(11).TextColor(pal.TextMuted)
+				ui.TextInput(c, &a.lockOnDisconnectTimeout).Placeholder("10").Width(72)
+			})
 			for _, student := range a.listStudents() {
 				if label := a.policyResultLabel(student.ID); label != "" {
 					ui.Text(c, fmt.Sprintf("%s · %s：%s", student.MachineName, student.ID, label)).FontSize(12)

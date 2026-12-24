@@ -90,6 +90,7 @@ type App struct {
 	remoteControlled    bool
 	monitoringActive    bool
 	screenLocked        bool
+	disconnectLocked    bool
 	lockMessage         string
 	unlockPassInput     string
 	unlockStatus        string

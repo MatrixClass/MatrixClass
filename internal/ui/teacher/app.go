@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -141,8 +142,12 @@ type App struct {
 	lockedIDs         map[string]bool
 	lockMessageSnap   string
 	lockMessage       string
-	activeModeLabel   string
-	statusNote        string
+	// Optional lock-on-disconnect policy (default off) and its heartbeat
+	// timeout in seconds, edited as text in the policy panel.
+	lockOnDisconnect        bool
+	lockOnDisconnectTimeout string
+	activeModeLabel         string
+	statusNote              string
 
 	// Bottom-right fixed volume sliders
 	volume       float64 // 0..100
@@ -278,62 +283,63 @@ func New(opts Options) *App {
 		archiveDir = defaultDownloadsDir()
 	}
 	app := &App{
-		autoCheck:         true,
-		opts:              opts.Services,
-		fingerprint:       opts.Fingerprint,
-		store:             opts.Store,
-		onChannelSelected: opts.OnChannelSelected,
-		teacherID:         opts.TeacherID,
-		teacherName:       opts.TeacherName,
-		channel:           opts.Channel,
-		dark:              false,
-		channelModal:      opts.PromptChannel,
-		channelInput:      opts.Channel,
-		channelNum:        parseChannelNum(opts.Channel),
-		authUsername:      "admin",
-		loginUserInput:    "admin",
-		broadcastWindowed: true,
-		mainTab:           TabSeatMap,
-		sideTab:           SideTabChatQueue,
-		leftPaneSize:      185,
-		mainSplitPct:      72,
-		selectedGroup:     "all",
-		selectedIDs:       make(map[string]bool),
-		itemBounds:        make(map[string]ui.Rect),
-		marqueeBase:       make(map[string]bool),
-		lockMessage:       "请注意听讲，教师已锁定屏幕。",
-		activeModeLabel:   "待机监听",
-		statusNote:        "就绪 · 局域网低延迟组播通道正常",
-		volume:            75,
-		micVolume:         80,
-		monitorFPS:        15,
-		monitorQual:       75,
-		useMulticast:      true,
-		monitorTiles:      make(map[string]*ui.Bitmap),
-		pendingMonitor:    make(map[string]*core.VideoFrame),
-		theatreMedia:      nil,
-		theatre:           core.TheatreState{Volume: 0.75},
-		theatreStreamURL:  opts.TheatreStreamURL,
-		examTitleInput:    "随堂小测：计算机网络基础",
-		examDurInput:      10,
-		examKindInput:     "single",
-		examPromptInput:   "UDP 协议提供面向连接、可靠的字节流服务吗？",
-		examOptionsInput:  "是,否",
-		examAnswerInput:   "否",
-		examPointsInput:   100,
-		distributePath:    "",
-		remoteDir:         "",
-		remoteShell:       string(remoteexec.DefaultShell()),
-		remoteTimeout:     60,
-		remoteExecPanel:   remoteExecPanelLaunch,
-		collectSaveDir:    archiveDir,
-		autoOpenFile:      false,
-		fileTargetAll:     true,
-		policyMode:        "blacklist",
-		blockedAppsInput:  "",
-		allowedAppsInput:  "",
-		blockedSitesInput: "",
-		allowedSitesInput: "",
+		autoCheck:               true,
+		opts:                    opts.Services,
+		fingerprint:             opts.Fingerprint,
+		store:                   opts.Store,
+		onChannelSelected:       opts.OnChannelSelected,
+		teacherID:               opts.TeacherID,
+		teacherName:             opts.TeacherName,
+		channel:                 opts.Channel,
+		dark:                    false,
+		channelModal:            opts.PromptChannel,
+		channelInput:            opts.Channel,
+		channelNum:              parseChannelNum(opts.Channel),
+		authUsername:            "admin",
+		loginUserInput:          "admin",
+		broadcastWindowed:       true,
+		mainTab:                 TabSeatMap,
+		sideTab:                 SideTabChatQueue,
+		leftPaneSize:            185,
+		mainSplitPct:            72,
+		selectedGroup:           "all",
+		selectedIDs:             make(map[string]bool),
+		itemBounds:              make(map[string]ui.Rect),
+		marqueeBase:             make(map[string]bool),
+		lockMessage:             "请注意听讲，教师已锁定屏幕。",
+		lockOnDisconnectTimeout: "10",
+		activeModeLabel:         "待机监听",
+		statusNote:              "就绪 · 局域网低延迟组播通道正常",
+		volume:                  75,
+		micVolume:               80,
+		monitorFPS:              15,
+		monitorQual:             75,
+		useMulticast:            true,
+		monitorTiles:            make(map[string]*ui.Bitmap),
+		pendingMonitor:          make(map[string]*core.VideoFrame),
+		theatreMedia:            nil,
+		theatre:                 core.TheatreState{Volume: 0.75},
+		theatreStreamURL:        opts.TheatreStreamURL,
+		examTitleInput:          "随堂小测：计算机网络基础",
+		examDurInput:            10,
+		examKindInput:           "single",
+		examPromptInput:         "UDP 协议提供面向连接、可靠的字节流服务吗？",
+		examOptionsInput:        "是,否",
+		examAnswerInput:         "否",
+		examPointsInput:         100,
+		distributePath:          "",
+		remoteDir:               "",
+		remoteShell:             string(remoteexec.DefaultShell()),
+		remoteTimeout:           60,
+		remoteExecPanel:         remoteExecPanelLaunch,
+		collectSaveDir:          archiveDir,
+		autoOpenFile:            false,
+		fileTargetAll:           true,
+		policyMode:              "blacklist",
+		blockedAppsInput:        "",
+		allowedAppsInput:        "",
+		blockedSitesInput:       "",
+		allowedSitesInput:       "",
 	}
 	app.Start(context.Background())
 	app.loadPersistedState()
@@ -460,6 +466,10 @@ func (a *App) loadPersistedState() {
 		if cfg.LockMessage != "" {
 			a.lockMessage = cfg.LockMessage
 		}
+		a.lockOnDisconnect = cfg.LockOnDisconnect
+		if cfg.LockOnDisconnectAfter > 0 {
+			a.lockOnDisconnectTimeout = strconv.Itoa(cfg.LockOnDisconnectAfter)
+		}
 	}
 	if recent, err := a.store.ListRecentChannels(8); err == nil {
 		a.recentChannels = recent
@@ -524,6 +534,9 @@ func (a *App) savePersistedSettings() error {
 		AllowedApps:        a.allowedAppsInput,
 		BlockedSites:       a.blockedSitesInput,
 		LockMessage:        a.lockMessage,
+		LockOnDisconnect:   a.lockOnDisconnect,
+		// Persist the effective timeout even when the mode is off.
+		LockOnDisconnectAfter: a.disconnectLockTimeoutSeconds(),
 	})
 }
 

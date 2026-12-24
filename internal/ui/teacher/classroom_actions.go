@@ -3,6 +3,7 @@ package teacher
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -329,16 +330,44 @@ func (a *App) SendChatMessage() {
 	a.statusNote = "已发送课堂公告消息"
 }
 
+const (
+	// defaultDisconnectLockSeconds matches control.DefaultLockOnDisconnectAfter.
+	defaultDisconnectLockSeconds = 10
+	minDisconnectLockSeconds     = 5
+	maxDisconnectLockSeconds     = 600
+)
+
+// disconnectLockTimeoutSeconds parses the policy panel's heartbeat timeout
+// input. Empty or invalid values fall back to 10s; the result is clamped to
+// 5..600 seconds (the control layer caps it at 10 minutes as well).
+func (a *App) disconnectLockTimeoutSeconds() int {
+	v, err := strconv.Atoi(strings.TrimSpace(a.lockOnDisconnectTimeout))
+	if err != nil || v <= 0 {
+		v = defaultDisconnectLockSeconds
+	}
+	if v < minDisconnectLockSeconds {
+		v = minDisconnectLockSeconds
+	}
+	if v > maxDisconnectLockSeconds {
+		v = maxDisconnectLockSeconds
+	}
+	return v
+}
+
 func (a *App) ApplyClassroomPolicy() {
 	a.policyActive = true
 	rule := core.PolicyRule{
-		Mode:           a.policyMode,
-		BlockedApps:    splitCSV(a.blockedAppsInput),
-		AllowedApps:    splitCSV(a.allowedAppsInput),
-		BlockedDomains: splitCSV(a.blockedSitesInput),
-		AllowedDomains: splitCSV(a.allowedSitesInput),
-		LockScreen:     a.ScreenLockAll(),
-		LockMessage:    a.lockMessage,
+		Mode:             a.policyMode,
+		BlockedApps:      splitCSV(a.blockedAppsInput),
+		AllowedApps:      splitCSV(a.allowedAppsInput),
+		BlockedDomains:   splitCSV(a.blockedSitesInput),
+		AllowedDomains:   splitCSV(a.allowedSitesInput),
+		LockScreen:       a.ScreenLockAll(),
+		LockMessage:      a.lockMessage,
+		LockOnDisconnect: a.lockOnDisconnect,
+	}
+	if a.lockOnDisconnect {
+		rule.LockOnDisconnectAfter = a.disconnectLockTimeoutSeconds()
 	}
 	// The policy targets student machines only; opts.Control is the teacher's
 	// own machine and must not be locked or have processes killed.
@@ -353,6 +382,8 @@ func (a *App) RevokeClassroomPolicy() {
 		Mode:        "off",
 		LockScreen:  a.ScreenLockAll(),
 		LockMessage: a.lockMessage,
+		// Revoking the policy also turns off the optional lock-on-disconnect.
+		LockOnDisconnect: false,
 	}
 	a.savePersistedSettings()
 	a.publishPolicy(rule)

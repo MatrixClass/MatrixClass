@@ -36,6 +36,11 @@ type TeacherSettings struct {
 	AllowedApps        string
 	BlockedSites       string
 	LockMessage        string
+	// LockOnDisconnect is the optional teacher policy that locks a student
+	// screen once it has not heard from the teacher for LockOnDisconnectAfter
+	// seconds, unlocking automatically when the connection returns.
+	LockOnDisconnect      bool
+	LockOnDisconnectAfter int
 }
 
 // Store provides SQLite-backed persistence for the Teacher Console.
@@ -104,6 +109,8 @@ CREATE TABLE IF NOT EXISTS teacher_settings (
 	allowed_apps TEXT NOT NULL DEFAULT '',
 	blocked_sites TEXT NOT NULL DEFAULT '',
 	lock_message TEXT NOT NULL DEFAULT '',
+	lock_on_disconnect INTEGER NOT NULL DEFAULT 0,
+	lock_on_disconnect_after INTEGER NOT NULL DEFAULT 10,
 	updated_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS channel_history (
@@ -161,9 +168,11 @@ CREATE TABLE IF NOT EXISTS exam_submissions (
 	_, _ = s.db.Exec(`ALTER TABLE students ADD COLUMN class_name TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE teacher_settings ADD COLUMN auth_password_hash TEXT NOT NULL DEFAULT ''`)
 	for column, definition := range map[string]string{
-		"fingerprint_enabled":  "INTEGER NOT NULL DEFAULT 0",
-		"disable_update_check": "INTEGER NOT NULL DEFAULT 0",
-		"update_prefix":        "TEXT NOT NULL DEFAULT ''",
+		"fingerprint_enabled":      "INTEGER NOT NULL DEFAULT 0",
+		"disable_update_check":     "INTEGER NOT NULL DEFAULT 0",
+		"update_prefix":            "TEXT NOT NULL DEFAULT ''",
+		"lock_on_disconnect":       "INTEGER NOT NULL DEFAULT 0",
+		"lock_on_disconnect_after": "INTEGER NOT NULL DEFAULT 10",
 	} {
 		var exists int
 		if err := s.db.QueryRow(`SELECT count(*) FROM pragma_table_info('teacher_settings') WHERE name=?`, column).Scan(&exists); err != nil {
@@ -191,14 +200,16 @@ func (s *Store) LoadSettings() (TeacherSettings, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out TeacherSettings
-	var useMcast, dark, spkMuted, micMuted int
+	var useMcast, dark, spkMuted, micMuted, lockOnDisconnect int
 	row := s.db.QueryRow(`SELECT channel, auth_username, auth_password_hash, use_multicast, dark, collect_save_dir, monitor_fps, monitor_qual,
-		speaker_volume, mic_volume, speaker_muted, mic_muted, policy_mode, blocked_apps, allowed_apps, blocked_sites, lock_message, fingerprint_enabled, disable_update_check, update_prefix
+		speaker_volume, mic_volume, speaker_muted, mic_muted, policy_mode, blocked_apps, allowed_apps, blocked_sites, lock_message, fingerprint_enabled, disable_update_check, update_prefix,
+		lock_on_disconnect, lock_on_disconnect_after
 		FROM teacher_settings WHERE id = 1`)
 	err := row.Scan(
 		&out.Channel, &out.AuthUsername, &out.AuthPasswordHash, &useMcast, &dark, &out.CollectSaveDir, &out.MonitorFPS, &out.MonitorQual,
 		&out.SpeakerVolume, &out.MicVolume, &spkMuted, &micMuted,
 		&out.PolicyMode, &out.BlockedApps, &out.AllowedApps, &out.BlockedSites, &out.LockMessage, &out.FingerprintEnabled, &out.DisableUpdateCheck, &out.UpdatePrefix,
+		&lockOnDisconnect, &out.LockOnDisconnectAfter,
 	)
 	if err == sql.ErrNoRows {
 		return out, false, nil
@@ -210,6 +221,10 @@ func (s *Store) LoadSettings() (TeacherSettings, bool, error) {
 	out.Dark = dark != 0
 	out.SpeakerMuted = spkMuted != 0
 	out.MicMuted = micMuted != 0
+	out.LockOnDisconnect = lockOnDisconnect != 0
+	if out.LockOnDisconnectAfter <= 0 {
+		out.LockOnDisconnectAfter = 10
+	}
 	return out, true, nil
 }
 
@@ -222,8 +237,9 @@ func (s *Store) SaveSettings(cfg TeacherSettings) error {
 	_, err := s.db.Exec(`INSERT INTO teacher_settings (
 		id, channel, auth_username, auth_password_hash, use_multicast, dark, collect_save_dir, monitor_fps, monitor_qual,
 		speaker_volume, mic_volume, speaker_muted, mic_muted,
-		policy_mode, blocked_apps, allowed_apps, blocked_sites, lock_message, fingerprint_enabled, disable_update_check, update_prefix, updated_at
-	) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		policy_mode, blocked_apps, allowed_apps, blocked_sites, lock_message, fingerprint_enabled, disable_update_check, update_prefix,
+		lock_on_disconnect, lock_on_disconnect_after, updated_at
+	) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(id) DO UPDATE SET
 		channel=excluded.channel,
 		auth_username=excluded.auth_username,
@@ -245,12 +261,15 @@ func (s *Store) SaveSettings(cfg TeacherSettings) error {
 		allowed_apps=excluded.allowed_apps,
 		blocked_sites=excluded.blocked_sites,
 		lock_message=excluded.lock_message,
+		lock_on_disconnect=excluded.lock_on_disconnect,
+		lock_on_disconnect_after=excluded.lock_on_disconnect_after,
 		updated_at=excluded.updated_at`,
 		cfg.Channel, cfg.AuthUsername, cfg.AuthPasswordHash, boolToInt(cfg.UseMulticast), boolToInt(cfg.Dark), cfg.CollectSaveDir,
 		cfg.MonitorFPS, cfg.MonitorQual, cfg.SpeakerVolume, cfg.MicVolume,
 		boolToInt(cfg.SpeakerMuted), boolToInt(cfg.MicMuted),
 		cfg.PolicyMode, cfg.BlockedApps, cfg.AllowedApps, cfg.BlockedSites, cfg.LockMessage, boolToInt(cfg.FingerprintEnabled),
-		boolToInt(cfg.DisableUpdateCheck), cfg.UpdatePrefix, time.Now().UnixMilli(),
+		boolToInt(cfg.DisableUpdateCheck), cfg.UpdatePrefix,
+		boolToInt(cfg.LockOnDisconnect), cfg.LockOnDisconnectAfter, time.Now().UnixMilli(),
 	)
 	return err
 }

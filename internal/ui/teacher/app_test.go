@@ -141,6 +141,10 @@ func TestTeacherConsoleViewsAndTabs(t *testing.T) {
 	if !app.Broadcasting() {
 		t.Fatalf("expected broadcasting=true after clicking toolbar toggle")
 	}
+	deadline := time.Now().Add(time.Second)
+	for len(tr.Broadcasts()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if len(tr.Broadcasts()) == 0 {
 		t.Fatalf("expected broadcast control envelope to be sent")
 	}
@@ -1448,5 +1452,107 @@ func TestBroadcastHealthTransitionsNotifyStudents(t *testing.T) {
 	app.ReportBroadcastHealth(core.BroadcastHealth{Active: true, Healthy: false, Message: "late failure"})
 	if h := app.BroadcastHealth(); h.Active || h.Healthy || h.Message != "" {
 		t.Fatalf("late report revived stopped broadcast health: %+v", h)
+	}
+}
+
+func TestDisconnectLockPolicyOptInAndRevoke(t *testing.T) {
+	app, tr, _, ctrl := newTestTeacherApp()
+	tester := ui.NewTester(app.View, 1280, 820)
+	tester.Frame()
+	if err := tester.Click("管控策略"); err != nil {
+		t.Fatalf("open policy editor: %v", err)
+	}
+	tester.Frame()
+	// Default is off: applying the policy must not turn it on.
+	if err := tester.Click("下发管控策略"); err != nil {
+		t.Fatalf("apply policy: %v", err)
+	}
+	tester.Frame()
+	if sent := lastSentPolicy(t, tr, 1); sent.LockOnDisconnect || sent.LockOnDisconnectAfter != 0 {
+		t.Fatalf("disconnect lock must default to off: %+v", sent)
+	}
+
+	if err := tester.Click("管控策略"); err != nil {
+		t.Fatalf("reopen policy editor: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("断线锁屏（失联超时后锁定学生屏幕，恢复自动解锁）"); err != nil {
+		t.Fatalf("toggle disconnect lock checkbox: %v", err)
+	}
+	tester.Frame()
+	if !app.lockOnDisconnect {
+		t.Fatal("disconnect lock checkbox did not toggle")
+	}
+	app.lockOnDisconnectTimeout = "25"
+	if err := tester.Click("下发管控策略"); err != nil {
+		t.Fatalf("apply policy with disconnect lock: %v", err)
+	}
+	tester.Frame()
+	sent := lastSentPolicy(t, tr, 2)
+	if !sent.LockOnDisconnect || sent.LockOnDisconnectAfter != 25 {
+		t.Fatalf("disconnect lock not sent: %+v", sent)
+	}
+	// Registration snapshots carry the option to reconnecting students.
+	_, snapshot := app.PolicyForRegistration("stu-late")
+	if !snapshot.LockOnDisconnect || snapshot.LockOnDisconnectAfter != 25 {
+		t.Fatalf("registration snapshot lost disconnect lock: %+v", snapshot)
+	}
+
+	// Timeout input is clamped into the supported range.
+	app.lockOnDisconnectTimeout = "9999"
+	app.ApplyClassroomPolicy()
+	if sent := lastSentPolicy(t, tr, 3); sent.LockOnDisconnectAfter != 600 {
+		t.Fatalf("timeout not clamped to 600s: %+v", sent)
+	}
+	app.lockOnDisconnectTimeout = "abc"
+	app.ApplyClassroomPolicy()
+	if sent := lastSentPolicy(t, tr, 4); sent.LockOnDisconnectAfter != 10 {
+		t.Fatalf("invalid timeout must fall back to 10s: %+v", sent)
+	}
+
+	app.RevokeClassroomPolicy()
+	if revoked := lastSentPolicy(t, tr, 5); revoked.Mode != "off" || revoked.LockOnDisconnect {
+		t.Fatalf("revoke must disable disconnect lock: %+v", revoked)
+	}
+	assertNoLocalPolicy(t, ctrl)
+}
+
+func TestDisconnectLockPolicyPersistsAcrossRestart(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "teacher.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	app := New(Options{Store: db})
+	defer app.Close()
+	app.lockOnDisconnect = true
+	app.lockOnDisconnectTimeout = "30"
+	if err := app.savePersistedSettings(); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+	reopened := New(Options{Store: db})
+	defer reopened.Close()
+	if !reopened.lockOnDisconnect || reopened.disconnectLockTimeoutSeconds() != 30 {
+		t.Fatalf("disconnect lock settings lost: %v / %d", reopened.lockOnDisconnect, reopened.disconnectLockTimeoutSeconds())
+	}
+}
+
+func TestDisconnectLockPolicyOffByDefaultInStore(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "teacher.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cfg, ok, err := db.LoadSettings()
+	if err != nil || ok {
+		t.Fatalf("fresh store should have no settings row: ok=%v err=%v", ok, err)
+	}
+	if cfg.LockOnDisconnect {
+		t.Fatal("disconnect lock must default to off")
+	}
+	app := New(Options{Store: db})
+	defer app.Close()
+	if app.lockOnDisconnect || app.disconnectLockTimeoutSeconds() != 10 {
+		t.Fatalf("teacher app defaults wrong: %v / %d", app.lockOnDisconnect, app.disconnectLockTimeoutSeconds())
 	}
 }

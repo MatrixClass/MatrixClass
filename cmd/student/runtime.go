@@ -187,11 +187,28 @@ func NewRuntimeWithTrust(channel, studentID, studentNo, teacherAddr, recvDir str
 		}
 	})
 	ctrl.Lock().SetOnStateChange(func(st control.LockState) {
-		// Keep the lock UI in sync when the controller unlocks on its own
-		// (teacher heartbeat timeout).
-		if !st.Locked && st.UnlockReason == control.UnlockReasonDisconnectTimeout {
-			app.SetLocked(false, "")
+		// Keep the lock UI in sync with lock state changes made by the control
+		// layer itself. This callback runs while the controller holds its lock,
+		// so it must only update UI state (never call back into the controller).
+		if st.Locked {
+			if st.LockReason == control.LockReasonDisconnect {
+				app.ApplyControllerLock(true, st.Message, true)
+				app.SetStatusNote("与教师机的连接已断开，屏幕已锁定")
+			}
+			return
+		}
+		switch st.UnlockReason {
+		case control.UnlockReasonDisconnectTimeout:
+			app.ApplyControllerLock(false, "", false)
 			app.SetStatusNote("与教师端失去连接，屏幕已自动解锁")
+		case control.UnlockReasonConnectionRestored:
+			app.ApplyControllerLock(false, "", false)
+			app.SetStatusNote("已恢复与教师机的连接，屏幕已解锁")
+		case control.UnlockReasonDisconnectLockDisabled:
+			app.ApplyControllerLock(false, "", false)
+			app.SetStatusNote("教师已关闭断线锁屏，屏幕已解锁")
+		case control.UnlockReasonEmergencyPassword:
+			app.ApplyControllerLock(false, "", false)
 		}
 	})
 

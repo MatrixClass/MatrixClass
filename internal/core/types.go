@@ -174,6 +174,12 @@ type PolicyRule struct {
 	AllowedDomains []string `json:"allowed_domains"`
 	LockScreen     bool     `json:"lock_screen"`
 	LockMessage    string   `json:"lock_message"`
+	// LockOnDisconnect is optional (default off): when true and the student
+	// has not heard from the teacher for LockOnDisconnectAfter seconds
+	// (network cable pulled, teacher unreachable), the student screen locks
+	// until the teacher connection comes back.
+	LockOnDisconnect      bool `json:"lock_on_disconnect,omitempty"`
+	LockOnDisconnectAfter int  `json:"lock_on_disconnect_after,omitempty"`
 }
 
 type PowerAction string
