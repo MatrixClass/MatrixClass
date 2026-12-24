@@ -90,6 +90,9 @@ type VideoFrame struct {
 	NV12UV    []byte     `json:"-"`
 	StrideY   int        `json:"-"`
 	StrideUV  int        `json:"-"`
+	// ScreenIndex is the source display of a multi-screen broadcast frame.
+	// Zero is the primary/only display.
+	ScreenIndex int `json:"-"`
 }
 
 type AudioFrame struct {
@@ -107,6 +110,24 @@ type BroadcastConfig struct {
 	Quality      int           `json:"quality"`
 	UseMulticast bool          `json:"use_multicast"`
 	SourceID     string        `json:"source_id"`
+	// Screens lists the teacher displays to broadcast, in the order reported by
+	// ScreenInfo.Index. Empty means "only the primary display", which keeps the
+	// single-screen wire format (no frame header) for old student builds.
+	Screens []int `json:"screens,omitempty"`
+	// ForceFullscreen makes the student viewer full screen, above other windows
+	// and not closable, so the broadcast can't be shrunk to a window and ignored.
+	ForceFullscreen bool `json:"force_fullscreen,omitempty"`
+}
+
+// ScreenInfo describes one display of the teacher machine.
+type ScreenInfo struct {
+	Index   int    `json:"index"`
+	Name    string `json:"name,omitempty"`
+	X       int    `json:"x"`
+	Y       int    `json:"y"`
+	Width   int    `json:"width"`
+	Height  int    `json:"height"`
+	Primary bool   `json:"primary,omitempty"`
 }
 
 // BroadcastHealth is the teacher-side health of the screen broadcast. It is

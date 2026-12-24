@@ -749,6 +749,10 @@ type CaptureOptions struct {
 	Width          int
 	Height         int
 	ForceSynthetic bool
+	// Screen is the display index to capture (0 = primary or only display).
+	// Non-zero indexes capture that display through the cropped GDI path, so a
+	// multi-screen broadcast can encode each display independently.
+	Screen int
 }
 
 func renderSyntheticRGBA(dst []byte, width, height int, seq uint64) []byte {

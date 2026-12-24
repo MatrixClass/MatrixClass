@@ -49,11 +49,15 @@ const (
 	dxgiErrorAccessLost  = 0x887A0026
 	dxgiErrorInvalidCall = 0x887A0001
 
-	smCXScreen   = 0
-	smCYScreen   = 1
-	srccopy      = 0x00CC0020
-	captureblt   = 0x40000000
-	dibRGBColors = 0
+	smCXScreen        = 0
+	smCYScreen        = 1
+	smXVirtualScreen  = 76
+	smYVirtualScreen  = 77
+	smCXVirtualScreen = 78
+	smCYVirtualScreen = 79
+	srccopy           = 0x00CC0020
+	captureblt        = 0x40000000
+	dibRGBColors      = 0
 )
 
 var (
@@ -193,7 +197,9 @@ func (c *ScreenCapturer) CaptureScreenScaled(maxW, maxH int, withNV12 bool) (*co
 	var dxgiErr, gdiErr error
 	c.lastChanged = true
 
-	if !c.dxgiDisabled && (c.dxgi != nil || time.Now().After(c.dxgiRetryAt)) {
+	// Desktop Duplication only covers the primary output; other displays are
+	// captured through the cropped GDI path below.
+	if c.opts.Screen <= 0 && !c.dxgiDisabled && (c.dxgi != nil || time.Now().After(c.dxgiRetryAt)) {
 		var changed bool
 		w, h, changed, err = c.captureDXGI()
 		if err == nil && w > 0 && h > 0 {
@@ -538,10 +544,22 @@ func (c *ScreenCapturer) captureGDI() (int, int, error) {
 	if err := gdi32.Load(); err != nil {
 		return 0, 0, err
 	}
+	srcX, srcY := 0, 0
 	cx, _, _ := procGetSystemMetrics.Call(smCXScreen)
 	cy, _, _ := procGetSystemMetrics.Call(smCYScreen)
 	w := int(int32(cx))
 	h := int(int32(cy))
+	if c.opts.Screen > 0 {
+		// Secondary displays are cropped out of the virtual desktop. The desktop
+		// DC has its origin at the primary monitor's top-left corner, which is
+		// exactly the coordinate space RcMonitor uses.
+		mon, err := monitorRectForIndex(c.opts.Screen)
+		if err != nil {
+			return 0, 0, err
+		}
+		srcX, srcY = mon.X, mon.Y
+		w, h = mon.Width, mon.Height
+	}
 	if w <= 0 || h <= 0 {
 		return 0, 0, ErrInvalidDimension
 	}
@@ -579,8 +597,8 @@ func (c *ScreenCapturer) captureGDI() (int, int, error) {
 		uintptr(w),
 		uintptr(h),
 		hdcScreen,
-		0,
-		0,
+		uintptr(int64(int32(srcX))),
+		uintptr(int64(int32(srcY))),
 		srccopy|captureblt,
 	)
 	if ok == 0 {
