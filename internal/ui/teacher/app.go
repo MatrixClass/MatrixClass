@@ -226,7 +226,7 @@ type App struct {
 	// verifySignatures 要求白名单内的程序带有效数字签名（Windows Authenticode），
 	// 防止学生用同名程序或替换文件绕过白名单。仅白名单模式生效。
 	verifySignatures bool
-	// restartOnGiveUp 下发给学生端守护进程（matrixclass-guard）：连续重启
+	// restartOnGiveUp 下发给学生端内嵌守护进程（matrixclass-student -watchdog / -service run）：连续重启
 	// 次数超限后仍慢速重试，而不是退出守望。默认关闭。
 	restartOnGiveUp bool
 

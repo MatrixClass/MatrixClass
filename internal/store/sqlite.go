@@ -43,7 +43,7 @@ type TeacherSettings struct {
 	LockOnDisconnectAfter int
 	// VerifySignatures requires whitelisted processes to be Authenticode-signed.
 	VerifySignatures bool
-	// RestartOnGiveUp tells the student watchdog (matrixclass-guard) to keep
+	// RestartOnGiveUp tells the embedded student watchdog (matrixclass-student -watchdog / -service run) to keep
 	// retrying slowly instead of exiting once the restart budget is spent.
 	RestartOnGiveUp bool
 }

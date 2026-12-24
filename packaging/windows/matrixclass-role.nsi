@@ -88,15 +88,6 @@ Function .onInit
 FunctionEnd
 !endif
 
-!if "${APP_ROLE}" == "student"
-Function .onInstSuccess
-  ; 优先启动守护进程：它会拉起学生端并持续守望（学生端已在运行时不重复启动）。
-  IfFileExists "$INSTDIR\matrixclass-guard.exe" 0 student_inst_direct
-  Exec '"$INSTDIR\matrixclass-guard.exe" -student "$INSTDIR\matrixclass-student.exe"'
-  Return
-student_inst_direct:
-  Exec '"$INSTDIR\matrixclass-student.exe"'
-FunctionEnd
 
 ; Uninstaller password page: asks for the student exit password before the
 ; uninstaller can continue. Verification is delegated to the installed student
@@ -186,9 +177,14 @@ Section "矩联电子教室 MatrixClass ${APP_LABEL} ${APP_ARCH}"
   SetOutPath "$INSTDIR"
   SetOverwrite on
 !if "${APP_ROLE}" == "student"
-  ; 升级安装时先停掉旧的守护进程，否则 matrixclass-guard.exe 无法替换。
-  ; 学生端（如果正在运行）不受影响，新守护进程启动后会接管它。
+  ; 升级安装：先停掉旧服务、旧版独立守护（matrixclass-guard.exe，老版本才有）
+  ; 和正在运行的学生端。新版学生端自带守护逻辑，装好后由服务或内嵌看门狗接手。
+  IfFileExists "$INSTDIR\matrixclass-student.exe" 0 student_upgrade_tasks
+  nsExec::ExecToLog '"$INSTDIR\matrixclass-student.exe" -service stop'
+student_upgrade_tasks:
   nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM matrixclass-guard.exe'
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM matrixclass-student.exe'
+  Sleep 200
 !endif
   ClearErrors
   File /oname=${APP_EXECUTABLE}.new "${STAGE_DIR}\${APP_EXECUTABLE}"
@@ -225,14 +221,6 @@ recovery_failed:
   MessageBox MB_ICONSTOP|MB_OK "无法恢复原程序，请保留 $INSTDIR\${APP_EXECUTABLE}.previous 并联系管理员。" /SD IDOK
   Abort
 program_ready:
-!if "${APP_ROLE}" == "student"
-  ; 学生端守护进程（matrixclass-guard.exe）：防学生杀进程、崩溃自动重启。
-  File /oname=matrixclass-guard.exe "${STAGE_DIR}\matrixclass-guard.exe"
-  ${If} ${Errors}
-    MessageBox MB_ICONSTOP|MB_OK "无法解包守护进程文件，请检查磁盘空间和目录权限。"
-    Abort
-  ${EndIf}
-!endif
 
   WriteRegStr HKLM "Software\${APP_REGKEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_REGKEY}" "DisplayName" "矩联电子教室 MatrixClass ${APP_LABEL}"
@@ -249,25 +237,31 @@ program_ready:
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
 !if "${APP_ROLE}" == "student"
-  ; 开机自启：学生机断电重启后无人登录操作，学生端必须自己起来。HKLM Run
-  ; 在 Win7/10/11 都可用，且不需要额外的服务或计划任务权限。安装了守护
-  ; 进程时由守护进程拉起学生端（守护进程自己也会看住学生端）。
-  IfFileExists "$INSTDIR\matrixclass-guard.exe" 0 student_autostart_direct
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "MatrixClassStudent" '"$INSTDIR\matrixclass-guard.exe" -student "$INSTDIR\matrixclass-student.exe" -autostart'
-  Goto student_autostart_done
-student_autostart_direct:
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "MatrixClassStudent" '"$INSTDIR\matrixclass-student.exe" -autostart'
-student_autostart_done:
+  ; 守护逻辑内建在学生端可执行文件里，不再有单独的 matrixclass-guard.exe：
+  ; -service install 把 matrixclass-student.exe 注册成 Windows 服务（开机即起、
+  ; 学生端被杀/崩溃后由服务在用户桌面重新拉起，并带服务自身的失败重启策略）。
+  ; 服务注册失败时退回 HKLM Run + 学生端内嵌看门狗（-watchdog 同程序副本）。
+  DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "MatrixClassStudent"
+  nsExec::ExecToLog '"$INSTDIR\matrixclass-student.exe" -service install'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "服务注册失败（$0），改用登录自启 + 内嵌看门狗。"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "MatrixClassStudent" '"$INSTDIR\matrixclass-student.exe" -autostart'
+    Exec '"$INSTDIR\matrixclass-student.exe"'
+  ${EndIf}
 !endif
 SectionEnd
 
 Section "Uninstall"
 !if "${APP_ROLE}" == "student"
   DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "MatrixClassStudent"
-  ; 停止守护进程和学生端，否则学生端被杀后会立即被守护拉起、文件删不掉。
+  ; 先卸载服务（会停掉它拉起的学生端），再结束残留进程（含旧版独立守护、
+  ; 学生端自己拉起的 -watchdog 副本），否则它们会重新拉起学生端、文件删不掉。
+  nsExec::ExecToLog '"$INSTDIR\matrixclass-student.exe" -service uninstall'
   nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM matrixclass-guard.exe'
   nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM matrixclass-student.exe'
   Sleep 300
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM matrixclass-student.exe'
 !endif
   Delete "$DESKTOP\MatrixClass ${APP_LABEL}.lnk"
   Delete "$SMPROGRAMS\MatrixClass\MatrixClass ${APP_LABEL}.lnk"

@@ -17,8 +17,6 @@ for arch in "$@"; do
   for app in teacher student; do
     go_build windows "$arch" "$app" "$output_dir/matrixclass-$app-windows-$arch.exe" "$version" -H windowsgui
   done
-  # Student watchdog (matrixclass-guard): keeps the student client running.
-  go_build windows "$arch" guard "$output_dir/matrixclass-guard-windows-$arch.exe" "$version" -H windowsgui
   if [ "${SKIP_PACKAGE:-0}" = 1 ]; then continue; fi
   stage_name="matrixclass-windows-$arch"
   stage="$output_dir/$stage_name"
@@ -27,7 +25,6 @@ for arch in "$@"; do
   for app in teacher student; do
     cp "$output_dir/matrixclass-$app-windows-$arch.exe" "$stage/matrixclass-$app.exe"
   done
-  cp "$output_dir/matrixclass-guard-windows-$arch.exe" "$stage/matrixclass-guard.exe"
   cp "$repo_root/packaging/windows/README.md" "$stage/README.md"
   make_archive "$output_dir/$stage_name.zip" "$output_dir" "$stage_name"
 done

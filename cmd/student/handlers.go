@@ -110,7 +110,8 @@ func (rt *Runtime) applyClassroomPolicy(rule core.PolicyRule) core.PolicyResult 
 }
 
 // syncGuardConfig 把教师下发的守护选项写入 guard/config.json，供
-// matrixclass-guard 判定重启策略时读取（运行中也会重新读取该文件）。
+// 学生端内嵌看门狗（matrixclass-student -watchdog / -service run）判定
+// 重启策略时读取（运行中也会重新读取该文件）。
 // 其它本机已配置的字段（如 reboot_on_give_up）原样保留。
 func (rt *Runtime) syncGuardConfig(rule core.PolicyRule) {
 	if rt.DataDir == "" {

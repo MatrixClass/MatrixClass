@@ -1,9 +1,12 @@
-// Package guard implements the MatrixClass student watchdog: a small helper
-// process that keeps the student client alive when it is killed or crashes.
+// Package guard implements the MatrixClass student watchdog. There is no
+// separate program: the student executable runs the watchdog itself (a hidden
+// copy started with "-watchdog", or the Windows service "-service run").
 //
-// The student client refreshes a heartbeat file while it runs; the guard
+// The student client refreshes a heartbeat file while it runs; the watchdog
 // treats a fresh heartbeat as proof of life and relaunches the client when the
-// heartbeat goes stale or the supervised process exits unexpectedly.
+// heartbeat goes stale or the supervised process exits unexpectedly. The
+// watchdog refreshes a second heartbeat of its own so the client can notice a
+// killed watchdog and start a new copy.
 package guard
 
 import (
@@ -23,15 +26,23 @@ const (
 	// considers the student client hung or dead.
 	DefaultStaleAfter = 20 * time.Second
 
-	heartbeatFileName = "student.heartbeat"
-	eventsFileName    = "events.jsonl"
-	configFileName    = "config.json"
-	lockFileName      = "guard.lock"
+	heartbeatFileName         = "student.heartbeat"
+	watchdogHeartbeatFileName = "watchdog.heartbeat"
+	eventsFileName            = "events.jsonl"
+	configFileName            = "config.json"
+	lockFileName              = "guard.lock"
 )
 
 // DefaultHeartbeatPath returns the heartbeat file location for a data dir.
 func DefaultHeartbeatPath(dataDir string) string {
 	return filepath.Join(dataDir, "guard", heartbeatFileName)
+}
+
+// WatchdogHeartbeatPath returns the heartbeat file the watchdog itself
+// refreshes. The client watches it and starts a new watchdog when it goes
+// stale (the watchdog was killed).
+func WatchdogHeartbeatPath(dataDir string) string {
+	return filepath.Join(dataDir, "guard", watchdogHeartbeatFileName)
 }
 
 // DefaultEventsPath returns the guard event log for a data dir.

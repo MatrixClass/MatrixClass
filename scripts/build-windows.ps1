@@ -3,10 +3,9 @@
   Builds MatrixClass Windows GUI executables and zip packages.
 .DESCRIPTION
   Produces, for each architecture, under dist/windows:
-    matrixclass-teacher-windows-<arch>.exe, matrixclass-student-windows-<arch>.exe,
-    matrixclass-guard-windows-<arch>.exe
+    matrixclass-teacher-windows-<arch>.exe, matrixclass-student-windows-<arch>.exe
     matrixclass-windows-<arch>.zip (matrixclass-teacher.exe, matrixclass-student.exe,
-    matrixclass-guard.exe, README.md)
+    README.md)
   Binaries are linked with -H windowsgui (no console window), -trimpath, -s -w
   and -X main.version=<Version>.
 .EXAMPLE
@@ -64,11 +63,6 @@ foreach ($arch in $Architectures) {
             if (Test-Path -LiteralPath $iconSyso) { Remove-Item -LiteralPath $iconSyso -Force }
         }
     }
-    if (-not $SkipBuild) {
-        # Student watchdog: no icon resource, GUI subsystem like the other apps.
-        Invoke-GoBuild -Goos windows -Goarch $arch -App guard -Version $Version `
-            -Output (Join-Path $outputPath "matrixclass-guard-windows-$arch.exe") -ExtraLdflags @("-H", "windowsgui")
-    }
     if ($SkipPackage) { continue }
 
     $stageName = "matrixclass-windows-$arch"
@@ -84,7 +78,6 @@ foreach ($arch in $Architectures) {
         & $tool -in $png -out $ico
         if ($LASTEXITCODE -ne 0) { throw "icon generation failed for windows/$arch/$app" }
     }
-    Copy-Item (Join-Path $outputPath "matrixclass-guard-windows-$arch.exe") (Join-Path $stage "matrixclass-guard.exe")
     Copy-Item (Join-Path $script:RepoRoot "packaging/windows/README.md") (Join-Path $stage "README.md")
     New-ReleaseArchive -Output (Join-Path $outputPath "$stageName.zip") -BaseDir $outputPath -Entries @($stageName)
     foreach ($app in @("teacher", "student")) {

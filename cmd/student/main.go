@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -38,6 +39,9 @@ func main() {
 	recvDir := flag.String("recv", "", "received files directory (defaults to Desktop)")
 	teacherFP := flag.String("teacher-fingerprint", "", "pin the trusted teacher identity fingerprint (for unattended deployment)")
 	bootStart := flag.Bool("autostart", false, "internal: started at logon, wait for the network before connecting")
+	watchdog := flag.Bool("watchdog", false, "internal: run the embedded student watchdog (supervises this executable's client)")
+	noWatchdog := flag.Bool("no-watchdog", false, "internal: do not start the embedded watchdog (set when the watchdog or Windows service launches the client)")
+	serviceCmd := flag.String("service", "", "internal: Windows service control (install, uninstall, stop, run)")
 	flag.Parse()
 	if *studentID == "" {
 		if *demoMode {
@@ -47,6 +51,12 @@ func main() {
 		}
 	}
 	paths := apppaths.Resolve("")
+	if *watchdog {
+		os.Exit(runWatchdog(paths))
+	}
+	if *serviceCmd != "" {
+		os.Exit(runServiceCommand(*serviceCmd, paths))
+	}
 	if *storeExitPassword != "" || *clearExitPassword {
 		os.Exit(runExitPasswordMaintenance(filepath.Join(paths.DataDir, "student-exit-password.sha256"), *storeExitPassword, *clearExitPassword))
 	}
@@ -62,8 +72,9 @@ func main() {
 		log.SetOutput(appLogger)
 		log.SetFlags(0)
 	}
-	// Touch the guard heartbeat as soon as the client is up: the watchdog
-	// (matrixclass-guard) treats a stale heartbeat as a hung or dead client.
+	// Touch the guard heartbeat as soon as the client is up: the embedded
+	// watchdog (the same executable started with -watchdog, or the Windows
+	// service) treats a stale heartbeat as a hung or dead client.
 	hbCtx, hbCancel := context.WithCancel(context.Background())
 	defer hbCancel()
 	guard.StartHeartbeat(hbCtx, guard.DefaultHeartbeatPath(paths.DataDir), guard.DefaultHeartbeatInterval)
@@ -79,6 +90,19 @@ func main() {
 	capabilities := platform.Detect()
 	log.Printf("platform capabilities: %s", capabilities.Summary())
 	log.Printf("platform capabilities detail: %+v", capabilities)
+
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+	// The client carries its own watchdog: a hidden "-watchdog" copy of this
+	// executable that relaunches it on crash, kill or stale heartbeat. Demo
+	// mode, the watchdog itself and clients launched by the Windows service
+	// (-no-watchdog, the service supervises) skip it.
+	if !*noWatchdog && !*demoMode {
+		if startEmbeddedWatchdog(os.Args[1:]) {
+			go keepWatchdog(hbCtx, paths.DataDir, time.Now)
+		}
+	}
 
 	if *recvDir == "" {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
@@ -104,9 +128,6 @@ func main() {
 		}
 	}
 
-	if !mygo.App.RequestSingleInstanceLock() {
-		return
-	}
 	mygo.App.SetName("矩联电子教室 MatrixClass - 学生端")
 
 	var app *student.App
