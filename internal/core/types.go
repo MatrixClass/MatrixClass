@@ -90,6 +90,9 @@ type VideoFrame struct {
 	NV12UV    []byte     `json:"-"`
 	StrideY   int        `json:"-"`
 	StrideUV  int        `json:"-"`
+	// ScreenIndex is the source display of a multi-screen broadcast frame.
+	// Zero is the primary/only display.
+	ScreenIndex int `json:"-"`
 }
 
 type AudioFrame struct {
@@ -107,6 +110,35 @@ type BroadcastConfig struct {
 	Quality      int           `json:"quality"`
 	UseMulticast bool          `json:"use_multicast"`
 	SourceID     string        `json:"source_id"`
+	// Screens lists the teacher displays to broadcast, in the order reported by
+	// ScreenInfo.Index. Empty means "only the primary display", which keeps the
+	// single-screen wire format (no frame header) for old student builds.
+	Screens []int `json:"screens,omitempty"`
+	// ForceFullscreen makes the student viewer full screen, above other windows
+	// and not closable, so the broadcast can't be shrunk to a window and ignored.
+	ForceFullscreen bool `json:"force_fullscreen,omitempty"`
+}
+
+// ScreenInfo describes one display of the teacher machine.
+type ScreenInfo struct {
+	Index   int    `json:"index"`
+	Name    string `json:"name,omitempty"`
+	X       int    `json:"x"`
+	Y       int    `json:"y"`
+	Width   int    `json:"width"`
+	Height  int    `json:"height"`
+	Primary bool   `json:"primary,omitempty"`
+}
+
+// BroadcastHealth is the teacher-side health of the screen broadcast. It is
+// reported to students so a failed capture/encode/send is visible instead of
+// silently showing a test pattern or a frozen last frame.
+type BroadcastHealth struct {
+	Active              bool   `json:"active"`
+	Healthy             bool   `json:"healthy"`
+	Message             string `json:"message,omitempty"`
+	ConsecutiveFailures int    `json:"consecutive_failures,omitempty"`
+	UpdatedAt           int64  `json:"updated_at,omitempty"`
 }
 
 type MonitorConfig struct {
@@ -163,6 +195,26 @@ type PolicyRule struct {
 	AllowedDomains []string `json:"allowed_domains"`
 	LockScreen     bool     `json:"lock_screen"`
 	LockMessage    string   `json:"lock_message"`
+	// LockOnDisconnect is optional (default off): when true and the student
+	// has not heard from the teacher for LockOnDisconnectAfter seconds
+	// (network cable pulled, teacher unreachable), the student screen locks
+	// until the teacher connection comes back.
+	LockOnDisconnect      bool `json:"lock_on_disconnect,omitempty"`
+	LockOnDisconnectAfter int  `json:"lock_on_disconnect_after,omitempty"`
+	// VerifySignatures requires whitelisted applications to carry a valid
+	// Authenticode signature (Windows). Older students ignore the field, so
+	// the rule still works for them as a plain path/name whitelist.
+	VerifySignatures bool `json:"verify_signatures,omitempty"`
+	// RestartOnGiveUp is optional (default off): tells the student watchdog
+	// (matrixclass-student -watchdog / -service run) to keep retrying slowly after the restart budget is
+	// exhausted instead of exiting. Older students ignore the field.
+	RestartOnGiveUp bool `json:"restart_on_give_up,omitempty"`
+	// BlockInternet is optional (default off): per-student "禁止上网" set from
+	// the teacher's student context menu. The student starts its local domain
+	// filter proxy in block-all mode and (Windows) points the system WinINET
+	// proxy at it, so browsers and other system-proxy clients lose internet
+	// access. Older students ignore the field.
+	BlockInternet bool `json:"block_internet,omitempty"`
 }
 
 type PowerAction string
@@ -219,6 +271,7 @@ type ExamPaper struct {
 	ID          string         `json:"id"`
 	Title       string         `json:"title"`
 	DurationSec int            `json:"duration_sec"`
+	PublishedAt time.Time      `json:"published_at,omitempty"`
 	Questions   []ExamQuestion `json:"questions"`
 }
 

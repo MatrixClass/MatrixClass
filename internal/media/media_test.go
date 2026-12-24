@@ -300,7 +300,7 @@ func TestCaptureScreenAndManager(t *testing.T) {
 		t.Fatalf("decoded dimension mismatch: %dx%d", decoded.Width, decoded.Height)
 	}
 
-	// Exercise live capture path (DXGI -> GDI -> synthetic fallback) without ForceSynthetic.
+	// Exercise live capture path (DXGI -> GDI; no synthetic fallback) without ForceSynthetic.
 	if runtime.GOOS != "linux" || os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "" {
 		liveCap := NewScreenCapturer(CaptureOptions{Width: 160, Height: 90})
 		defer liveCap.Close()

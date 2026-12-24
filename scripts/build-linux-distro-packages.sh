@@ -31,7 +31,7 @@ stop_student="pkill -f '^/opt/matrixclass/matrixclass-student( |\$)' >/dev/null 
 summary_teacher="MatrixClass teacher console"
 summary_student="MatrixClass student client"
 desc_teacher="Teacher console for the MatrixClass LAN electronic classroom."
-desc_student="Student client for the MatrixClass LAN electronic classroom. Starts automatically after installation and at login; uninstalling requires the student exit password."
+desc_student="Student client for the MatrixClass LAN electronic classroom. Starts automatically after installation, at boot (systemd service matrixclass-student.service) and at login; uninstalling requires the student exit password."
 
 build_deb() {
   app=$1
@@ -46,12 +46,17 @@ build_deb() {
     summary=$summary_teacher; desc=$desc_teacher; recommends="libx11-6, libxtst6, libgl1"
   else
     summary=$summary_student; desc=$desc_student; recommends="libx11-6, libxtst6, libgl1, procps"
-    mkdir -p "$root/etc/xdg/autostart"
+    mkdir -p "$root/etc/xdg/autostart" "$root/lib/systemd/system"
     install -m 0755 "$stage/matrixclass-student-helper.sh" "$root$helper"
     install -m 0644 "$stage/matrixclass-student-autostart.desktop" "$root/etc/xdg/autostart/matrixclass-student.desktop"
+    # 系统级开机自启服务（开机即起，不依赖桌面登录；被结束/崩溃由 helper supervise 重新拉起）
+    install -m 0644 "$stage/matrixclass-student-system.service" "$root/lib/systemd/system/matrixclass-student.service"
     cat > "$root/DEBIAN/preinst" <<EOF
 #!/bin/sh
 set -e
+if [ -d /run/systemd/system ]; then
+  systemctl stop matrixclass-student.service >/dev/null 2>&1 || true
+fi
 $stop_student
 exit 0
 EOF
@@ -59,6 +64,11 @@ EOF
 #!/bin/sh
 set -e
 if [ "\$1" = configure ]; then
+  if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl enable matrixclass-student.service >/dev/null 2>&1 || true
+    systemctl restart matrixclass-student.service >/dev/null 2>&1 || true
+  fi
   $helper launch || true
 fi
 exit 0
@@ -69,9 +79,15 @@ set -e
 case "\$1" in
   remove|deconfigure)
     $helper verify || exit 1
+    if [ -d /run/systemd/system ]; then
+      systemctl disable --now matrixclass-student.service >/dev/null 2>&1 || true
+    fi
     $helper stop || true
     ;;
   upgrade)
+    if [ -d /run/systemd/system ]; then
+      systemctl stop matrixclass-student.service >/dev/null 2>&1 || true
+    fi
     $stop_student
     ;;
 esac
@@ -108,19 +124,35 @@ build_rpm() {
   else
     summary=$summary_student; desc=$desc_student
     extra_install="install -D -m 0755 matrixclass-student-helper.sh %{buildroot}$helper
-install -D -m 0644 matrixclass-student-autostart.desktop %{buildroot}%{_sysconfdir}/xdg/autostart/matrixclass-student.desktop"
+install -D -m 0644 matrixclass-student-autostart.desktop %{buildroot}%{_sysconfdir}/xdg/autostart/matrixclass-student.desktop
+install -D -m 0644 matrixclass-student-system.service %{buildroot}%{_prefix}/lib/systemd/system/matrixclass-student.service"
     extra_files="$helper
-%config(noreplace) %{_sysconfdir}/xdg/autostart/matrixclass-student.desktop"
+%config(noreplace) %{_sysconfdir}/xdg/autostart/matrixclass-student.desktop
+%{_prefix}/lib/systemd/system/matrixclass-student.service"
     scripts="%pre
+if [ -d /run/systemd/system ]; then
+  systemctl stop matrixclass-student.service >/dev/null 2>&1 || true
+fi
 $stop_student
 
 %preun
 if [ \"\$1\" = 0 ]; then
   $helper verify || exit 1
+  if [ -d /run/systemd/system ]; then
+    systemctl disable --now matrixclass-student.service >/dev/null 2>&1 || true
+  fi
   $helper stop || :
+elif [ -d /run/systemd/system ]; then
+  systemctl stop matrixclass-student.service >/dev/null 2>&1 || true
+  $stop_student
 fi
 
 %posttrans
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  systemctl enable matrixclass-student.service >/dev/null 2>&1 || true
+  systemctl restart matrixclass-student.service >/dev/null 2>&1 || true
+fi
 $helper launch || :
 "
   fi

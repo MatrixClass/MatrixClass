@@ -48,11 +48,15 @@ const (
 	dxgiErrorAccessLost  = 0x887A0026
 	dxgiErrorInvalidCall = 0x887A0001
 
-	smCXScreen   = 0
-	smCYScreen   = 1
-	srccopy      = 0x00CC0020
-	captureblt   = 0x40000000
-	dibRGBColors = 0
+	smCXScreen        = 0
+	smCYScreen        = 1
+	smXVirtualScreen  = 76
+	smYVirtualScreen  = 77
+	smCXVirtualScreen = 78
+	smCYVirtualScreen = 79
+	srccopy           = 0x00CC0020
+	captureblt        = 0x40000000
+	dibRGBColors      = 0
 )
 
 var (
@@ -123,7 +127,8 @@ type dxgiDuplicator struct {
 }
 
 // ScreenCapturer captures the primary display via DXGI Desktop Duplication,
-// falling back automatically to GDI BitBlt and finally synthetic test frames.
+// falling back automatically to GDI BitBlt. Synthetic test frames are only
+// produced when CaptureOptions.ForceSynthetic is explicitly set.
 type ScreenCapturer struct {
 	mu             sync.Mutex
 	opts           CaptureOptions
@@ -188,9 +193,12 @@ func (c *ScreenCapturer) CaptureScreenScaled(maxW, maxH int, withNV12 bool) (*co
 	c.seq++
 	var w, h int
 	var err error
+	var dxgiErr, gdiErr error
 	c.lastChanged = true
 
-	if !c.dxgiDisabled && (c.dxgi != nil || time.Now().After(c.dxgiRetryAt)) {
+	// Desktop Duplication only covers the primary output; other displays are
+	// captured through the cropped GDI path below.
+	if c.opts.Screen <= 0 && !c.dxgiDisabled && (c.dxgi != nil || time.Now().After(c.dxgiRetryAt)) {
 		var changed bool
 		w, h, changed, err = c.captureDXGI()
 		if err == nil && w > 0 && h > 0 {
@@ -200,6 +208,7 @@ func (c *ScreenCapturer) CaptureScreenScaled(maxW, maxH int, withNV12 bool) (*co
 			c.lastChanged = changed
 			return c.buildVideoFrameScaled(w, h, maxW, maxH, withNV12), nil
 		}
+		dxgiErr = err
 		if errors.Is(err, errDXGIWaitTimeoutNoCache) {
 			if gW, gH, gErr := c.captureGDI(); gErr == nil && gW > 0 && gH > 0 {
 				c.backend = CaptureBackendDXGI
@@ -207,6 +216,8 @@ func (c *ScreenCapturer) CaptureScreenScaled(maxW, maxH int, withNV12 bool) (*co
 				c.hasCachedFrame = true
 				c.lastChanged = true
 				return c.buildVideoFrameScaled(gW, gH, maxW, maxH, withNV12), nil
+			} else if gErr != nil {
+				gdiErr = gErr
 			}
 		}
 		if errors.Is(err, errDXGIAccessLost) || errors.Is(err, errDXGIInvalidCall) {
@@ -220,6 +231,9 @@ func (c *ScreenCapturer) CaptureScreenScaled(maxW, maxH int, withNV12 bool) (*co
 					c.lastChanged = changed
 					return c.buildVideoFrameScaled(w, h, maxW, maxH, withNV12), nil
 				}
+				dxgiErr = err
+			} else {
+				dxgiErr = initErr
 			}
 		}
 		c.releaseDXGI()
@@ -248,9 +262,30 @@ func (c *ScreenCapturer) CaptureScreenScaled(maxW, maxH int, withNV12 bool) (*co
 			c.hasCachedFrame = true
 			return c.buildVideoFrameScaled(w, h, maxW, maxH, withNV12), nil
 		}
+		if err != nil {
+			gdiErr = err
+		}
 		if c.opts.ForceSynthetic {
 			c.gdiDisabled = true
 		}
+	}
+
+	if !c.opts.ForceSynthetic {
+		// Never substitute a generated test pattern for a real failed
+		// capture: doing so would broadcast a fake screen to students while
+		// hiding the failure. Only ForceSynthetic (tests/demo) may use one.
+		c.backend = CaptureBackendUnavailable
+		c.hasCachedFrame = false
+		if dxgiErr == nil && gdiErr == nil {
+			return nil, errors.New("media: screen capture failed")
+		}
+		if dxgiErr == nil {
+			return nil, fmt.Errorf("media: screen capture failed: gdi: %v", gdiErr)
+		}
+		if gdiErr == nil {
+			return nil, fmt.Errorf("media: screen capture failed: dxgi: %v", dxgiErr)
+		}
+		return nil, fmt.Errorf("media: screen capture failed: dxgi: %v; gdi: %v", dxgiErr, gdiErr)
 	}
 
 	c.backend = CaptureBackendSynthetic
@@ -508,10 +543,22 @@ func (c *ScreenCapturer) captureGDI() (int, int, error) {
 	if err := gdi32.Load(); err != nil {
 		return 0, 0, err
 	}
+	srcX, srcY := 0, 0
 	cx, _, _ := procGetSystemMetrics.Call(smCXScreen)
 	cy, _, _ := procGetSystemMetrics.Call(smCYScreen)
 	w := int(int32(cx))
 	h := int(int32(cy))
+	if c.opts.Screen > 0 {
+		// Secondary displays are cropped out of the virtual desktop. The desktop
+		// DC has its origin at the primary monitor's top-left corner, which is
+		// exactly the coordinate space RcMonitor uses.
+		mon, err := monitorRectForIndex(c.opts.Screen)
+		if err != nil {
+			return 0, 0, err
+		}
+		srcX, srcY = mon.X, mon.Y
+		w, h = mon.Width, mon.Height
+	}
 	if w <= 0 || h <= 0 {
 		return 0, 0, ErrInvalidDimension
 	}
@@ -562,8 +609,8 @@ func (c *ScreenCapturer) captureGDI() (int, int, error) {
 		uintptr(w),
 		uintptr(h),
 		hdcScreen,
-		0,
-		0,
+		uintptr(int64(int32(srcX))),
+		uintptr(int64(int32(srcY))),
 		srccopy|captureblt,
 	)
 	if ok == 0 {

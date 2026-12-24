@@ -3,6 +3,8 @@ package teacher
 import (
 	"fmt"
 	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,11 +25,13 @@ func (a *App) applyBroadcastState() {
 			a.broadcastAudience.Store(&targets)
 		}
 		cfg := a.CurrentBroadcastConfig()
+		a.setBroadcastHealth(core.BroadcastHealth{Active: true, Healthy: true, Message: "等待首帧", UpdatedAt: time.Now().UnixMilli()})
 		a.activeModeLabel = "屏幕广播"
 		a.statusNote = fmt.Sprintf("正在向全班广播教师屏幕 (%s)", cfg.Mode)
 		a.sendControlEnvelope(protocol.MsgBroadcastStart, cfg, targets)
 	} else {
 		a.broadcastAudience.Store(nil)
+		a.setBroadcastHealth(core.BroadcastHealth{})
 		a.activeModeLabel = "待机监听"
 		a.statusNote = "已停止屏幕广播"
 		a.sendControlEnvelope(protocol.MsgBroadcastStop, nil, targets)
@@ -61,18 +65,32 @@ func (a *App) startTargetedBroadcast(ids []string) {
 }
 
 func (a *App) CurrentBroadcastConfig() core.BroadcastConfig {
+	forceFullscreen := a.broadcastForceFlag.Load()
 	mode := core.BroadcastFullScreen
-	if a.broadcastWindowedFlag.Load() {
+	// 强制全屏优先于窗口模式：学生端收到后铺满整屏，不能缩小成窗口。
+	if a.broadcastWindowedFlag.Load() && !forceFullscreen {
 		mode = core.BroadcastWindowed
 	}
-	return core.BroadcastConfig{
+	cfg := core.BroadcastConfig{
 		Mode:         mode,
 		WithAudio:    true,
 		FPS:          15,
 		Quality:      85,
 		UseMulticast: a.mcastFlag.Load(),
 		SourceID:     a.teacherID,
+		// 强制全屏默认开启：学生端收到广播后铺满屏幕、置顶且不能缩小退出，
+		// 避免学生把广播窗口拖到一边去打游戏。老师可在选屏面板里关掉。
+		ForceFullscreen: forceFullscreen,
 	}
+	// 只有明确选了多块屏才进入多路流；空切片/单主屏保持旧协议，旧版学生端也能收。
+	if screens := a.broadcastScreensFlag.Load(); screens != nil {
+		selected := append([]int(nil), (*screens)...)
+		sort.Ints(selected)
+		if len(selected) > 1 {
+			cfg.Screens = selected
+		}
+	}
+	return cfg
 }
 
 func (a *App) ToggleVoice() {
@@ -272,6 +290,7 @@ func (a *App) StartCheckIn() {
 	if a.opts.Classroom != nil {
 		a.opts.Classroom.StartCheckIn()
 	}
+	a.checkInActive = true
 	a.statusNote = "已发起课堂点名签到，等待学生提交"
 	a.sendControlEnvelope(protocol.MsgCheckInStart, map[string]any{"channel": a.channel}, nil)
 }
@@ -327,16 +346,46 @@ func (a *App) SendChatMessage() {
 	a.statusNote = "已发送课堂公告消息"
 }
 
+const (
+	// defaultDisconnectLockSeconds matches control.DefaultLockOnDisconnectAfter.
+	defaultDisconnectLockSeconds = 10
+	minDisconnectLockSeconds     = 5
+	maxDisconnectLockSeconds     = 600
+)
+
+// disconnectLockTimeoutSeconds parses the policy panel's heartbeat timeout
+// input. Empty or invalid values fall back to 10s; the result is clamped to
+// 5..600 seconds (the control layer caps it at 10 minutes as well).
+func (a *App) disconnectLockTimeoutSeconds() int {
+	v, err := strconv.Atoi(strings.TrimSpace(a.lockOnDisconnectTimeout))
+	if err != nil || v <= 0 {
+		v = defaultDisconnectLockSeconds
+	}
+	if v < minDisconnectLockSeconds {
+		v = minDisconnectLockSeconds
+	}
+	if v > maxDisconnectLockSeconds {
+		v = maxDisconnectLockSeconds
+	}
+	return v
+}
+
 func (a *App) ApplyClassroomPolicy() {
 	a.policyActive = true
 	rule := core.PolicyRule{
-		Mode:           a.policyMode,
-		BlockedApps:    splitCSV(a.blockedAppsInput),
-		AllowedApps:    splitCSV(a.allowedAppsInput),
-		BlockedDomains: splitCSV(a.blockedSitesInput),
-		AllowedDomains: splitCSV(a.allowedSitesInput),
-		LockScreen:     a.ScreenLockAll(),
-		LockMessage:    a.lockMessage,
+		Mode:             a.policyMode,
+		BlockedApps:      splitCSV(a.blockedAppsInput),
+		AllowedApps:      splitCSV(a.allowedAppsInput),
+		VerifySignatures: a.verifySignatures,
+		RestartOnGiveUp:  a.restartOnGiveUp,
+		BlockedDomains:   splitCSV(a.blockedSitesInput),
+		AllowedDomains:   splitCSV(a.allowedSitesInput),
+		LockScreen:       a.ScreenLockAll(),
+		LockMessage:      a.lockMessage,
+		LockOnDisconnect: a.lockOnDisconnect,
+	}
+	if a.lockOnDisconnect {
+		rule.LockOnDisconnectAfter = a.disconnectLockTimeoutSeconds()
 	}
 	// The policy targets student machines only; opts.Control is the teacher's
 	// own machine and must not be locked or have processes killed.
@@ -347,14 +396,59 @@ func (a *App) ApplyClassroomPolicy() {
 
 func (a *App) RevokeClassroomPolicy() {
 	a.policyActive = false
+	// Revoking the class policy releases every per-student "禁止上网" flag too.
+	a.policyMu.Lock()
+	a.noInternetIDs = nil
+	a.policyMu.Unlock()
 	rule := core.PolicyRule{
 		Mode:        "off",
 		LockScreen:  a.ScreenLockAll(),
 		LockMessage: a.lockMessage,
+		// Revoking the policy also turns off the optional lock-on-disconnect.
+		LockOnDisconnect: false,
 	}
 	a.savePersistedSettings()
 	a.publishPolicy(rule)
 	a.statusNote = "已请求撤销策略，逐台结果见管控策略"
+}
+
+// setInternetBlockTargets applies the per-student "禁止上网/允许上网" toggle
+// for targets and republishes the policy so students react immediately.
+// Without an active class policy a neutral "off" rule carries the flag.
+func (a *App) setInternetBlockTargets(blocked bool, targets []string) {
+	if len(targets) == 0 {
+		return
+	}
+	a.policyMu.Lock()
+	if a.noInternetIDs == nil {
+		a.noInternetIDs = make(map[string]bool)
+	}
+	for _, id := range targets {
+		if blocked {
+			a.noInternetIDs[id] = true
+		} else {
+			delete(a.noInternetIDs, id)
+		}
+	}
+	rule := a.policySnapshot
+	if a.policyRequest == "" {
+		rule = core.PolicyRule{Mode: "off"}
+	}
+	a.policyMu.Unlock()
+	a.publishPolicy(rule)
+	if blocked {
+		if len(targets) > 1 {
+			a.statusNote = fmt.Sprintf("已对选中的 %d 台学生禁止上网", len(targets))
+		} else {
+			a.statusNote = "已对目标学生禁止上网（网页访问由学生端过滤）"
+		}
+	} else {
+		if len(targets) > 1 {
+			a.statusNote = fmt.Sprintf("已恢复选中的 %d 台学生上网", len(targets))
+		} else {
+			a.statusNote = "已恢复目标学生上网"
+		}
+	}
 }
 
 func (a *App) ExecutePower(action core.PowerAction) {
@@ -517,4 +611,65 @@ func (a *App) swapStudentSeats(idA, idB string) {
 	a.opts.Classroom.UpdateSeat(stuA.ID, stuB.Seat)
 	a.opts.Classroom.UpdateSeat(stuB.ID, stuA.Seat)
 	a.statusNote = fmt.Sprintf("已调换座位: %s ↔ %s", stuA.MachineName, stuB.MachineName)
+}
+
+// checkInSummary derives the attendance picture from the classroom roster.
+// It stays on the teacher side on purpose: attendance is a view of the student
+// list, so no new protocol or service method is needed.
+type checkInSummary struct {
+	Total    int
+	Checked  int
+	Pending  []core.StudentInfo
+	Offline  []core.StudentInfo
+	Expected int
+}
+
+func (a *App) checkInSummary() checkInSummary {
+	var sum checkInSummary
+	for _, st := range a.listStudents() {
+		sum.Total++
+		switch {
+		case st.CheckedIn:
+			sum.Checked++
+		case st.Status == core.StatusOffline:
+			sum.Offline = append(sum.Offline, st)
+		default:
+			sum.Pending = append(sum.Pending, st)
+		}
+	}
+	sum.Expected = sum.Total - len(sum.Offline)
+	return sum
+}
+
+// EndCheckIn stops the check-in round on the teacher side. Students keep the
+// names they have already submitted; no protocol message is required.
+func (a *App) EndCheckIn() {
+	a.checkInActive = false
+	sum := a.checkInSummary()
+	a.statusNote = fmt.Sprintf("点名已结束：已签到 %d / 应到 %d 人", sum.Checked, sum.Expected)
+	a.Invalidate()
+}
+
+// RemindUncheckedStudents re-pushes the check-in window to the machines that
+// have not confirmed yet. Offline machines are skipped (they cannot answer),
+// and a single message covers all of them so a 60-seat room is not flooded.
+func (a *App) RemindUncheckedStudents() {
+	if !a.checkInActive {
+		a.statusNote = "点名还没开始，先点「点名签到」发起一轮"
+		a.Invalidate()
+		return
+	}
+	sum := a.checkInSummary()
+	if len(sum.Pending) == 0 {
+		a.statusNote = fmt.Sprintf("没有待提醒的机位：在线 %d 台都已签到", sum.Expected)
+		a.Invalidate()
+		return
+	}
+	ids := make([]string, 0, len(sum.Pending))
+	for _, st := range sum.Pending {
+		ids = append(ids, st.ID)
+	}
+	a.sendControlEnvelope(protocol.MsgCheckInStart, map[string]any{"channel": a.channel}, ids)
+	a.statusNote = fmt.Sprintf("已向 %d 台未签到学生重新推送点名窗口", len(ids))
+	a.Invalidate()
 }

@@ -241,6 +241,16 @@ var (
   <path d="M8 12.5l2.8 2.8 5.4-5.8" fill="none" stroke="#262626" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`)
 
+	// IconRandomPick is a dice glyph for the classroom random student picker.
+	IconRandomPick = MustSVG(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <rect x="3.5" y="3.5" width="17" height="17" rx="3.5" fill="#E5E5E5" stroke="#262626" stroke-width="1.6"/>
+  <circle cx="8.5" cy="8.5" r="1.6" fill="#262626"/>
+  <circle cx="15.5" cy="8.5" r="1.6" fill="#262626"/>
+  <circle cx="12" cy="12" r="1.6" fill="#262626"/>
+  <circle cx="8.5" cy="15.5" r="1.6" fill="#262626"/>
+  <circle cx="15.5" cy="15.5" r="1.6" fill="#262626"/>
+</svg>`)
+
 	IconHandRaise = MustSVG(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
   <path d="M7 13V6.8a1.1 1.1 0 0 1 2.2 0V11V4.8a1.1 1.1 0 0 1 2.2 0V11V5.8a1.1 1.1 0 0 1 2.2 0V11V7.8a1.1 1.1 0 0 1 2.2 0V15a4.8 4.8 0 0 1-4.8 4.8h-.8A4.2 4.2 0 0 1 7 15.6V13z" fill="#E5E5E5" stroke="#262626" stroke-width="1.5"/>
 </svg>`)

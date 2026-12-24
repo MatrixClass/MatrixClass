@@ -36,6 +36,16 @@ type TeacherSettings struct {
 	AllowedApps        string
 	BlockedSites       string
 	LockMessage        string
+	// LockOnDisconnect is the optional teacher policy that locks a student
+	// screen once it has not heard from the teacher for LockOnDisconnectAfter
+	// seconds, unlocking automatically when the connection returns.
+	LockOnDisconnect      bool
+	LockOnDisconnectAfter int
+	// VerifySignatures requires whitelisted processes to be Authenticode-signed.
+	VerifySignatures bool
+	// RestartOnGiveUp tells the embedded student watchdog (matrixclass-student -watchdog / -service run) to keep
+	// retrying slowly instead of exiting once the restart budget is spent.
+	RestartOnGiveUp bool
 }
 
 // Store provides SQLite-backed persistence for the Teacher Console.
@@ -104,6 +114,10 @@ CREATE TABLE IF NOT EXISTS teacher_settings (
 	allowed_apps TEXT NOT NULL DEFAULT '',
 	blocked_sites TEXT NOT NULL DEFAULT '',
 	lock_message TEXT NOT NULL DEFAULT '',
+	lock_on_disconnect INTEGER NOT NULL DEFAULT 0,
+	lock_on_disconnect_after INTEGER NOT NULL DEFAULT 10,
+	verify_signatures INTEGER NOT NULL DEFAULT 0,
+	restart_on_give_up INTEGER NOT NULL DEFAULT 0,
 	updated_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS channel_history (
@@ -161,9 +175,13 @@ CREATE TABLE IF NOT EXISTS exam_submissions (
 	_, _ = s.db.Exec(`ALTER TABLE students ADD COLUMN class_name TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE teacher_settings ADD COLUMN auth_password_hash TEXT NOT NULL DEFAULT ''`)
 	for column, definition := range map[string]string{
-		"fingerprint_enabled":  "INTEGER NOT NULL DEFAULT 0",
-		"disable_update_check": "INTEGER NOT NULL DEFAULT 0",
-		"update_prefix":        "TEXT NOT NULL DEFAULT ''",
+		"fingerprint_enabled":      "INTEGER NOT NULL DEFAULT 0",
+		"disable_update_check":     "INTEGER NOT NULL DEFAULT 0",
+		"update_prefix":            "TEXT NOT NULL DEFAULT ''",
+		"lock_on_disconnect":       "INTEGER NOT NULL DEFAULT 0",
+		"lock_on_disconnect_after": "INTEGER NOT NULL DEFAULT 10",
+		"verify_signatures":        "INTEGER NOT NULL DEFAULT 0",
+		"restart_on_give_up":       "INTEGER NOT NULL DEFAULT 0",
 	} {
 		var exists int
 		if err := s.db.QueryRow(`SELECT count(*) FROM pragma_table_info('teacher_settings') WHERE name=?`, column).Scan(&exists); err != nil {
@@ -191,14 +209,16 @@ func (s *Store) LoadSettings() (TeacherSettings, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out TeacherSettings
-	var useMcast, dark, spkMuted, micMuted int
+	var useMcast, dark, spkMuted, micMuted, lockOnDisconnect, verifySignatures, restartOnGiveUp int
 	row := s.db.QueryRow(`SELECT channel, auth_username, auth_password_hash, use_multicast, dark, collect_save_dir, monitor_fps, monitor_qual,
-		speaker_volume, mic_volume, speaker_muted, mic_muted, policy_mode, blocked_apps, allowed_apps, blocked_sites, lock_message, fingerprint_enabled, disable_update_check, update_prefix
+		speaker_volume, mic_volume, speaker_muted, mic_muted, policy_mode, blocked_apps, allowed_apps, blocked_sites, lock_message, fingerprint_enabled, disable_update_check, update_prefix,
+		lock_on_disconnect, lock_on_disconnect_after, verify_signatures, restart_on_give_up
 		FROM teacher_settings WHERE id = 1`)
 	err := row.Scan(
 		&out.Channel, &out.AuthUsername, &out.AuthPasswordHash, &useMcast, &dark, &out.CollectSaveDir, &out.MonitorFPS, &out.MonitorQual,
 		&out.SpeakerVolume, &out.MicVolume, &spkMuted, &micMuted,
 		&out.PolicyMode, &out.BlockedApps, &out.AllowedApps, &out.BlockedSites, &out.LockMessage, &out.FingerprintEnabled, &out.DisableUpdateCheck, &out.UpdatePrefix,
+		&lockOnDisconnect, &out.LockOnDisconnectAfter, &verifySignatures, &restartOnGiveUp,
 	)
 	if err == sql.ErrNoRows {
 		return out, false, nil
@@ -210,6 +230,12 @@ func (s *Store) LoadSettings() (TeacherSettings, bool, error) {
 	out.Dark = dark != 0
 	out.SpeakerMuted = spkMuted != 0
 	out.MicMuted = micMuted != 0
+	out.LockOnDisconnect = lockOnDisconnect != 0
+	out.VerifySignatures = verifySignatures != 0
+	out.RestartOnGiveUp = restartOnGiveUp != 0
+	if out.LockOnDisconnectAfter <= 0 {
+		out.LockOnDisconnectAfter = 10
+	}
 	return out, true, nil
 }
 
@@ -222,8 +248,9 @@ func (s *Store) SaveSettings(cfg TeacherSettings) error {
 	_, err := s.db.Exec(`INSERT INTO teacher_settings (
 		id, channel, auth_username, auth_password_hash, use_multicast, dark, collect_save_dir, monitor_fps, monitor_qual,
 		speaker_volume, mic_volume, speaker_muted, mic_muted,
-		policy_mode, blocked_apps, allowed_apps, blocked_sites, lock_message, fingerprint_enabled, disable_update_check, update_prefix, updated_at
-	) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		policy_mode, blocked_apps, allowed_apps, blocked_sites, lock_message, fingerprint_enabled, disable_update_check, update_prefix,
+		lock_on_disconnect, lock_on_disconnect_after, verify_signatures, restart_on_give_up, updated_at
+	) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(id) DO UPDATE SET
 		channel=excluded.channel,
 		auth_username=excluded.auth_username,
@@ -245,12 +272,17 @@ func (s *Store) SaveSettings(cfg TeacherSettings) error {
 		allowed_apps=excluded.allowed_apps,
 		blocked_sites=excluded.blocked_sites,
 		lock_message=excluded.lock_message,
+		lock_on_disconnect=excluded.lock_on_disconnect,
+		lock_on_disconnect_after=excluded.lock_on_disconnect_after,
+		verify_signatures=excluded.verify_signatures,
+		restart_on_give_up=excluded.restart_on_give_up,
 		updated_at=excluded.updated_at`,
 		cfg.Channel, cfg.AuthUsername, cfg.AuthPasswordHash, boolToInt(cfg.UseMulticast), boolToInt(cfg.Dark), cfg.CollectSaveDir,
 		cfg.MonitorFPS, cfg.MonitorQual, cfg.SpeakerVolume, cfg.MicVolume,
 		boolToInt(cfg.SpeakerMuted), boolToInt(cfg.MicMuted),
 		cfg.PolicyMode, cfg.BlockedApps, cfg.AllowedApps, cfg.BlockedSites, cfg.LockMessage, boolToInt(cfg.FingerprintEnabled),
-		boolToInt(cfg.DisableUpdateCheck), cfg.UpdatePrefix, time.Now().UnixMilli(),
+		boolToInt(cfg.DisableUpdateCheck), cfg.UpdatePrefix,
+		boolToInt(cfg.LockOnDisconnect), cfg.LockOnDisconnectAfter, boolToInt(cfg.VerifySignatures), boolToInt(cfg.RestartOnGiveUp), time.Now().UnixMilli(),
 	)
 	return err
 }
@@ -445,6 +477,10 @@ func (s *Store) LoadChats(limit int) ([]core.ChatMessage, error) {
 
 func (s *Store) SaveExamPaper(p core.ExamPaper) error {
 	qJSON, _ := json.Marshal(p.Questions)
+	published := p.PublishedAt
+	if published.IsZero() {
+		published = time.Now()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.Exec(`INSERT INTO exam_papers (id, title, duration_sec, questions_json, created_at)
@@ -452,8 +488,9 @@ func (s *Store) SaveExamPaper(p core.ExamPaper) error {
 		ON CONFLICT(id) DO UPDATE SET
 			title=excluded.title,
 			duration_sec=excluded.duration_sec,
-			questions_json=excluded.questions_json`,
-		p.ID, p.Title, p.DurationSec, string(qJSON), time.Now().UnixMilli())
+			questions_json=excluded.questions_json,
+			created_at=excluded.created_at`,
+		p.ID, p.Title, p.DurationSec, string(qJSON), published.UnixMilli())
 	return err
 }
 
@@ -462,8 +499,9 @@ func (s *Store) LoadLatestExamPaper() (*core.ExamPaper, error) {
 	defer s.mu.Unlock()
 	var p core.ExamPaper
 	var qJSON string
-	err := s.db.QueryRow(`SELECT id, title, duration_sec, questions_json FROM exam_papers ORDER BY created_at DESC LIMIT 1`).
-		Scan(&p.ID, &p.Title, &p.DurationSec, &qJSON)
+	var created int64
+	err := s.db.QueryRow(`SELECT id, title, duration_sec, questions_json, created_at FROM exam_papers ORDER BY created_at DESC LIMIT 1`).
+		Scan(&p.ID, &p.Title, &p.DurationSec, &qJSON, &created)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -471,6 +509,9 @@ func (s *Store) LoadLatestExamPaper() (*core.ExamPaper, error) {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(qJSON), &p.Questions)
+	if created > 0 {
+		p.PublishedAt = time.UnixMilli(created)
+	}
 	return &p, nil
 }
 
@@ -528,6 +569,15 @@ func (s *Store) SaveExamEssayScores(paperID, studentID string, essayScores map[s
 		return sql.ErrNoRows
 	}
 	return nil
+}
+
+// DeleteExamSubmission removes one student's submission after a teacher
+// reopens the paper, so a restart does not resurrect the old locked row.
+func (s *Store) DeleteExamSubmission(paperID, studentID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM exam_submissions WHERE paper_id = ? AND student_id = ?`, paperID, studentID)
+	return err
 }
 
 func (s *Store) LoadExamSubmissions(paperID string) ([]core.ExamSubmission, error) {

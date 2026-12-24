@@ -86,9 +86,15 @@ func TestStudentExitPasswordPersistsOnlyHash(t *testing.T) {
 	if strings.Contains(string(data), "secret-123") {
 		t.Fatal("exit password must not be stored in plaintext")
 	}
+	if !strings.Contains(string(data), "pbkdf2-sha256$") {
+		t.Fatalf("exit password must be stored as a salted hash, got %q", string(data))
+	}
 	loaded := New(Options{ExitPasswordPath: path})
-	if loaded.exitPasswordHash != hashExitPassword("secret-123") {
-		t.Fatalf("loaded password hash mismatch: %q", loaded.exitPasswordHash)
+	if !loaded.verifyExitPassword("secret-123") {
+		t.Fatal("loaded salted password hash did not verify")
+	}
+	if loaded.verifyExitPassword("wrong") {
+		t.Fatal("wrong password must not verify")
 	}
 }
 
@@ -789,5 +795,151 @@ func TestStudentTheatreStateBeforeWindowIsKept(t *testing.T) {
 	app.mu.Unlock()
 	if pending == nil || !pending.Playing || pending.Position != 12 {
 		t.Fatalf("expected the state to wait for the window, got %+v", pending)
+	}
+}
+
+func TestStudentBroadcastWarningsAndStaleSignal(t *testing.T) {
+	app := newTestStudentApp()
+	app.StartBroadcast(false)
+	defer app.StopBroadcast()
+
+	app.SetBroadcastHealth(core.BroadcastHealth{Active: true, Healthy: false, Message: "屏幕采集失败：test"})
+	tester := ui.NewTester(app.View, 720, 420)
+	tester.Frame()
+	if !tester.HasText("教师端告警：屏幕采集失败：test") {
+		t.Fatal("expected teacher broadcast failure banner on student view")
+	}
+	if tester.HasText("超过 3 秒未收到教师端画面") {
+		t.Fatal("fresh broadcast should not show local stale warning yet")
+	}
+
+	app.mu.Lock()
+	app.lastFrameAt = time.Now().Add(-4 * time.Second)
+	app.mu.Unlock()
+	tester.Frame()
+	if !tester.HasText("超过 3 秒未收到教师端画面，信号可能中断，请检查课堂网络或等待教师端恢复") {
+		t.Fatal("expected local stale-signal warning after missing frames")
+	}
+
+	app.SetBroadcastHealth(core.BroadcastHealth{Active: true, Healthy: true, Message: "屏幕广播正常"})
+	app.UpdateVideoFrame(&core.VideoFrame{Width: 2, Height: 2, Data: make([]byte, 16)})
+	tester.Frame()
+	if tester.HasText("教师端告警：屏幕采集失败：test") || tester.HasText("超过 3 秒未收到教师端画面") {
+		t.Fatal("warnings should clear after healthy status and a fresh frame")
+	}
+	if !tester.HasText("等待教师端屏幕") && !tester.HasText("屏幕广播") {
+		// Incoming frame makes a bitmap visible; only ensure the broadcast page still renders.
+		if !tester.HasText("窗口模式") && !tester.HasText("全屏演示") {
+			t.Fatal("broadcast page no longer rendered")
+		}
+	}
+
+	app.StopBroadcast()
+	if h := app.broadcastHealth; h.Active || h.Message != "" {
+		t.Fatalf("broadcast health not cleared on stop: %+v", h)
+	}
+}
+
+func TestStudentFirstRunSetupAsksOnceForChannelAndTeacherIP(t *testing.T) {
+	dir := t.TempDir()
+	opts := Options{
+		ChannelPath:       filepath.Join(dir, "student-channel-id"),
+		NetworkConfigPath: filepath.Join(dir, "student-network.json"),
+		ExitPasswordPath:  filepath.Join(dir, "student-exit-password.sha256"),
+		OnSetupComplete:   func(string) {},
+	}
+	app := New(opts)
+	defer app.Close()
+	if !app.InitialSetupRequired() {
+		t.Fatal("a fresh install must ask for the channel once")
+	}
+	app.EnsureExitPasswordConfigured()
+
+	app.channelInput = "007"
+	app.teacherIP = "192.168.5.20"
+	app.exitPasswordInput = "secret-123"
+	app.exitPasswordConfirm = "secret-123"
+	tester := ui.NewTester(app.ExitPasswordView, 420, 420)
+	tester.Frame()
+	if !tester.HasText("首次启动：设置学生端参数") {
+		t.Fatal("expected the first run dialog")
+	}
+	if err := tester.Click("保存并连接"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if app.InitialSetupRequired() {
+		t.Fatalf("setup should be finished, error=%q", app.exitPasswordError)
+	}
+
+	reopened := New(opts)
+	defer reopened.Close()
+	if reopened.Channel() != "7" {
+		t.Fatalf("channel = %q, want 7", reopened.Channel())
+	}
+	if reopened.NetworkConfig().TeacherIP != "192.168.5.20" {
+		t.Fatalf("teacher ip = %q, want 192.168.5.20", reopened.NetworkConfig().TeacherIP)
+	}
+	if reopened.InitialSetupRequired() {
+		t.Fatal("the second start must not ask again")
+	}
+}
+
+func TestStudentFirstRunSetupLeavesDiscoveryWhenAddressBlank(t *testing.T) {
+	dir := t.TempDir()
+	netPath := filepath.Join(dir, "student-network.json")
+	setups := 0
+	opts := Options{
+		ChannelPath:       filepath.Join(dir, "student-channel-id"),
+		NetworkConfigPath: netPath,
+		ExitPasswordPath:  filepath.Join(dir, "student-exit-password.sha256"),
+		OnSetupComplete:   func(string) { setups++ },
+	}
+	app := New(opts)
+	defer app.Close()
+	if !app.InitialSetupRequired() {
+		t.Fatal("a fresh install must ask for the channel once")
+	}
+	app.EnsureExitPasswordConfigured()
+
+	app.channelInput = "12"
+	app.exitPasswordInput = "secret-123"
+	app.exitPasswordConfirm = "secret-123"
+	tester := ui.NewTester(app.ExitPasswordView, 420, 420)
+	tester.Frame()
+	if err := tester.Click("保存并连接"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if setups != 1 {
+		t.Fatalf("blank address should connect through the setup callback once, got %d", setups)
+	}
+	if app.NetworkConfig().TeacherIP != "" {
+		t.Fatalf("blank address must keep auto discovery, got %q", app.NetworkConfig().TeacherIP)
+	}
+	if _, err := os.Stat(netPath); !os.IsNotExist(err) {
+		t.Fatal("blank address should not write a network config file")
+	}
+}
+
+func TestStudentFirstRunSetupRejectsInvalidTeacherIP(t *testing.T) {
+	app := New(Options{ChannelPath: filepath.Join(t.TempDir(), "student-channel-id")})
+	defer app.Close()
+	app.EnsureExitPasswordConfigured()
+	app.channelInput = "3"
+	app.teacherIP = "not-an-ip"
+	app.exitPasswordInput = "secret-123"
+	app.exitPasswordConfirm = "secret-123"
+	tester := ui.NewTester(app.ExitPasswordView, 420, 420)
+	tester.Frame()
+	if err := tester.Click("保存并连接"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if !app.InitialSetupRequired() {
+		t.Fatal("an invalid address must keep the dialog open")
+	}
+	if !tester.HasText("请填写有效的教师机局域网 IPv4 地址，或留空自动发现") {
+		t.Fatalf("expected an address error, texts=%v", tester.Texts())
 	}
 }

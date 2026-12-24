@@ -313,6 +313,20 @@ func (a *App) attachStudentContextMenu(elem ui.Element, st core.StudentInfo) {
 		if m.Item(prefix + "解除锁屏").Chosen() {
 			a.setScreenLockTargets(false, targets)
 		}
+		blockAll := len(targets) > 0
+		for _, id := range targets {
+			if !a.InternetBlockedFor(id) {
+				blockAll = false
+				break
+			}
+		}
+		if blockAll {
+			if m.Item(prefix + "允许上网").Chosen() {
+				a.setInternetBlockTargets(false, targets)
+			}
+		} else if m.Item(prefix + "禁止上网").Chosen() {
+			a.setInternetBlockTargets(true, targets)
+		}
 		if m.Item(prefix + "发送文件...").Chosen() {
 			a.fileTargetAll = false
 			a.OpenFileDistributeWindow()

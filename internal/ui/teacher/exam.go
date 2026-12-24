@@ -3,6 +3,7 @@ package teacher
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -140,6 +141,7 @@ func (a *App) buildExamStatsTab(c *ui.Context, pal theme.Palette) {
 				if len(subs) > 0 {
 					ui.Text(c, "学生答卷明细").FontSize(12).Bold()
 					for _, sub := range subs {
+						sub := sub
 						subLabel := sub.StudentID
 						for _, st := range a.listStudents() {
 							if st.ID == sub.StudentID {
@@ -150,15 +152,184 @@ func (a *App) buildExamStatsTab(c *ui.Context, pal theme.Palette) {
 								break
 							}
 						}
-						ui.Row(c).Key("sub-"+sub.StudentID).Padding(4, 8).Background(pal.Canvas).Border(1, pal.CardBorder).Radius(2).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, subLabel).FontSize(12).Grow(1)
-							ui.Text(c, fmt.Sprintf("%d / %d 分", sub.Score, sub.MaxScore)).FontSize(12).Bold()
+						hasEssay := examHasEssay(paper.Questions)
+						ui.Column(c).Key("sub-" + sub.StudentID).FillWidth().Gap(4).Children(func() {
+							ui.Row(c).Padding(4, 8).Background(pal.Canvas).Border(1, pal.CardBorder).Radius(2).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, subLabel).FontSize(12).Grow(1)
+								ui.Text(c, fmt.Sprintf("%d / %d 分", sub.Score, sub.MaxScore)).FontSize(12).Bold()
+								if hasEssay {
+									label := "批改"
+									if a.gradingSubID == sub.StudentID {
+										label = "收起批改"
+									}
+									if ui.Button(c, label).Padding(2, 8).Clicked() {
+										a.toggleEssayGrading(sub, paper)
+									}
+								}
+								if ui.Button(c, "解锁重交").Padding(2, 8).Clicked() {
+									a.reopenExamSubmission(paper.ID, sub.StudentID)
+								}
+							})
+							if hasEssay && a.gradingSubID == sub.StudentID {
+								a.buildEssayGradingPanel(c, pal, paper, sub)
+							}
 						})
 					}
 				}
 			})
 		})
 	})
+}
+
+func examHasEssay(questions []core.ExamQuestion) bool {
+	for _, q := range questions {
+		if q.Kind == core.QuestionEssay {
+			return true
+		}
+	}
+	return false
+}
+
+// toggleEssayGrading expands or collapses one student's essay answers. The
+// point inputs are seeded from the scores already recorded for that student.
+func (a *App) toggleEssayGrading(sub core.ExamSubmission, paper *core.ExamPaper) {
+	if a.gradingSubID == sub.StudentID {
+		a.gradingSubID = ""
+		return
+	}
+	a.gradingSubID = sub.StudentID
+	if a.essayGradeInputs == nil {
+		a.essayGradeInputs = make(map[string]map[string]string)
+	}
+	inputs := make(map[string]string)
+	for _, q := range paper.Questions {
+		if q.Kind != core.QuestionEssay {
+			continue
+		}
+		if pts, ok := sub.EssayScores[q.ID]; ok {
+			inputs[q.ID] = strconv.Itoa(pts)
+		} else {
+			inputs[q.ID] = "0"
+		}
+	}
+	a.essayGradeInputs[sub.StudentID] = inputs
+}
+
+// buildEssayGradingPanel lists each essay question with the student's raw
+// answer and a points input. 保存评分 applies GradeEssay to every question so
+// the total score and the exported CSV stay in sync.
+func (a *App) buildEssayGradingPanel(c *ui.Context, pal theme.Palette, paper *core.ExamPaper, sub core.ExamSubmission) {
+	inputs := a.essayGradeInputs[sub.StudentID]
+	if inputs == nil {
+		inputs = make(map[string]string)
+		a.essayGradeInputs[sub.StudentID] = inputs
+	}
+	ui.Column(c).Key("grading-"+sub.StudentID).FillWidth().Padding(8).Gap(6).Background(pal.Card).Border(1, pal.Accent).Radius(2).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "简答题批改").FontSize(12).Bold()
+			ui.Spacer(c)
+			if ui.PrimaryButton(c, "保存评分").Padding(2, 10).Clicked() {
+				a.saveEssayGrades(paper.ID, sub.StudentID)
+			}
+		})
+		n := 0
+		for _, q := range paper.Questions {
+			if q.Kind != core.QuestionEssay {
+				continue
+			}
+			n++
+			q := q
+			answer := "（未作答）"
+			if parts := sub.Answers[q.ID]; len(parts) > 0 {
+				joined := strings.TrimSpace(strings.Join(parts, " "))
+				if joined != "" {
+					answer = joined
+				}
+			}
+			ui.Column(c).Key("grade-item-"+q.ID).FillWidth().Padding(6).Gap(4).Background(pal.Canvas).Border(1, pal.CardBorder).Radius(2).Children(func() {
+				ui.Text(c, fmt.Sprintf("第 %d 题 [简答] %s（满分 %d 分）", n, q.Prompt, q.Points)).FontSize(12).Bold()
+				ui.Text(c, "学生作答："+answer).FontSize(12).TextColor(pal.Text)
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "得分").FontSize(11).TextColor(pal.TextMuted)
+					val := inputs[q.ID]
+					inp := ui.TextInput(c, &val).Width(72).Placeholder(fmt.Sprintf("0-%d", q.Points))
+					if inp.Changed() {
+						inputs[q.ID] = val
+					}
+					ui.Text(c, fmt.Sprintf("/ %d 分", q.Points)).FontSize(11).TextColor(pal.TextMuted)
+				})
+			})
+		}
+	})
+}
+
+// saveEssayGrades parses the point inputs for one student's essay answers,
+// applies each with GradeEssay (which recomputes the total), persists the
+// result and pushes the new score back to that student.
+func (a *App) saveEssayGrades(paperID, studentID string) bool {
+	type essayGrader interface {
+		GradeEssay(paperID, studentID, questionID string, points int) (core.ExamSubmission, error)
+	}
+	grader, ok := a.opts.Exam.(essayGrader)
+	if !ok {
+		a.statusNote = "当前考试服务不支持简答批改"
+		return false
+	}
+	paper := a.opts.Exam.GetActivePaper()
+	if paper == nil {
+		a.statusNote = "暂无已发布试卷"
+		return false
+	}
+	inputs := a.essayGradeInputs[studentID]
+	var graded core.ExamSubmission
+	changed := false
+	for _, q := range paper.Questions {
+		if q.Kind != core.QuestionEssay {
+			continue
+		}
+		pts, err := strconv.Atoi(strings.TrimSpace(inputs[q.ID]))
+		if err != nil {
+			a.statusNote = fmt.Sprintf("第 %q 题得分格式不正确，请填写整数", q.Prompt)
+			return false
+		}
+		if pts < 0 {
+			pts = 0
+		}
+		if pts > q.Points {
+			pts = q.Points
+		}
+		next, gerr := grader.GradeEssay(paperID, studentID, q.ID, pts)
+		if gerr != nil {
+			a.statusNote = "评分保存失败: " + gerr.Error()
+			return false
+		}
+		inputs[q.ID] = strconv.Itoa(pts)
+		graded = next
+		changed = true
+	}
+	if !changed {
+		a.statusNote = "当前试卷没有简答题"
+		return false
+	}
+	if a.store != nil {
+		if err := a.store.SaveExamEssayScores(paperID, studentID, graded.EssayScores, graded.Score, graded.MaxScore); err != nil {
+			a.statusNote = "评分已保存，但写入数据库失败: " + err.Error()
+			return false
+		}
+	}
+	// Tell the student their new score; answers are not echoed back.
+	result := core.ExamSubmission{
+		PaperID:     graded.PaperID,
+		StudentID:   graded.StudentID,
+		Score:       graded.Score,
+		MaxScore:    graded.MaxScore,
+		Submitted:   graded.Submitted,
+		EssayScores: graded.EssayScores,
+	}
+	a.sendControlEnvelope(protocol.MsgExamResult, result, []string{studentID})
+	a.statusNote = fmt.Sprintf("已保存评分：%d / %d 分", graded.Score, graded.MaxScore)
+	a.Invalidate()
+	return true
 }
 
 func (a *App) publishExam() {
@@ -182,6 +353,7 @@ func (a *App) publishExam() {
 		ID:          fmt.Sprintf("exam-%d", time.Now().Unix()),
 		Title:       title,
 		DurationSec: int(a.examDurInput) * 60,
+		PublishedAt: time.Now(),
 		Questions:   questions,
 	}
 	a.opts.Exam.PublishPaper(paper)
@@ -261,6 +433,36 @@ func (a *App) exportExamCSV(paperID string) {
 		a.SetStatusNote(note)
 		a.Invalidate()
 	}()
+}
+
+// reopenExamSubmission unlocks one student so they can submit again. The
+// teacher-side submission row is removed both from memory and storage, then a
+// targeted protocol message clears the student's local "already submitted"
+// state while keeping their saved answers editable.
+func (a *App) reopenExamSubmission(paperID, studentID string) {
+	type reopener interface {
+		ReopenSubmission(paperID, studentID string) error
+	}
+	r, ok := a.opts.Exam.(reopener)
+	if !ok {
+		a.statusNote = "当前考试服务不支持解锁重交"
+		return
+	}
+	if err := r.ReopenSubmission(paperID, studentID); err != nil {
+		a.statusNote = "解锁失败: " + err.Error()
+		return
+	}
+	persistErr := error(nil)
+	if a.store != nil {
+		persistErr = a.store.DeleteExamSubmission(paperID, studentID)
+	}
+	a.sendControlEnvelope(protocol.MsgExamReopen, map[string]string{"paper_id": paperID}, []string{studentID})
+	if persistErr != nil {
+		a.statusNote = "已解锁，但清理持久化答卷失败: " + persistErr.Error()
+	} else {
+		a.statusNote = "已解锁该学生，可重新提交答卷"
+	}
+	a.Invalidate()
 }
 
 func examKindDisplay(kind string) string {

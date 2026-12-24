@@ -2,6 +2,7 @@ package teacher
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -38,6 +39,11 @@ func (a *App) buildToolbar(c *ui.Context, pal theme.Palette) {
 			a.toolbarToggle(c, pal, "屏幕广播", theme.IconBroadcast, &a.broadcasting, func() {
 				a.applyBroadcastState()
 			})
+			if len(a.AvailableScreens()) > 1 {
+				a.toolbarButton(c, pal, "选择屏幕", theme.IconMonitor, len(a.BroadcastScreens()) > 1, func() {
+					a.OpenScreenPicker()
+				})
+			}
 			a.toolbarToggle(c, pal, "语音广播", theme.IconVoice, &a.voiceActive, func() {
 				a.applyVoiceState()
 			})
@@ -74,6 +80,9 @@ func (a *App) buildToolbar(c *ui.Context, pal theme.Palette) {
 			})
 			a.toolbarButton(c, pal, "点名签到", theme.IconCheckIn, false, func() {
 				a.StartCheckIn()
+			})
+			a.toolbarButton(c, pal, "随机抽人", theme.IconRandomPick, a.pickerOpen, func() {
+				a.OpenRandomPick()
 			})
 			ui.Spacer(c)
 			a.toolbarButton(c, pal, "远程开机", theme.IconPower, false, func() {
@@ -134,6 +143,9 @@ func (a *App) buildMainWorkspace(c *ui.Context, pal theme.Palette, students []co
 					a.applyBroadcastState()
 				}
 			})
+			if a.broadcastForceFullscreen {
+				ui.Badge(c, "强制全屏").Background(pal.Selection).TextColor(pal.Accent)
+			}
 		})
 
 		switch a.mainTab {
@@ -418,6 +430,8 @@ func (a *App) buildRightSidebar(c *ui.Context, pal theme.Palette, students []cor
 }
 
 func (a *App) buildSideChatQueue(c *ui.Context, pal theme.Palette, students []core.StudentInfo) {
+	a.buildCheckInCard(c, pal)
+
 	var raised []core.StudentInfo
 	for _, st := range students {
 		if st.HandRaised {
@@ -485,6 +499,79 @@ func (a *App) buildSideChatQueue(c *ui.Context, pal theme.Palette, students []co
 	})
 }
 
+// buildCheckInCard is the compact "who is still missing" card above the hand
+// queue. Teachers use it to nag the few machines that never clicked 签到.
+func (a *App) buildCheckInCard(c *ui.Context, pal theme.Palette) {
+	sum := a.checkInSummary()
+	if !a.checkInActive && sum.Checked == 0 {
+		return
+	}
+	ui.Column(c).Key("checkin-card").Background(pal.Card).Border(1, pal.CardBorder).Radius(3).Padding(8).Gap(6).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+			ui.Image(c, theme.IconCheckIn).Size(16, 16)
+			ui.Text(c, "点名签到").FontSize(12).Bold()
+			if a.checkInActive {
+				ui.Badge(c, "点名中").Background(pal.Selection).TextColor(pal.Accent)
+			}
+			ui.Spacer(c)
+			ui.Badge(c, fmt.Sprintf("已签到 %d / 应到 %d", sum.Checked, sum.Expected))
+		})
+
+		if len(sum.Pending) > 0 {
+			ui.Text(c, "未签到："+checkInNameList(sum.Pending)).FontSize(11).TextColor(pal.TextMuted)
+		} else if sum.Expected > 0 {
+			ui.Text(c, "应到机位已全部签到").FontSize(11).TextColor(pal.TextMuted)
+		}
+		if len(sum.Offline) > 0 {
+			ui.Text(c, fmt.Sprintf("离线 %d 台不计入应到", len(sum.Offline))).FontSize(11).TextColor(pal.TextMuted)
+		}
+
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			if a.checkInActive {
+				label := "提醒未签到"
+				if len(sum.Pending) > 0 {
+					label = fmt.Sprintf("提醒未签到 (%d)", len(sum.Pending))
+				}
+				if ui.Button(c, label).Padding(2, 8).Clicked() {
+					a.RemindUncheckedStudents()
+				}
+				if ui.Button(c, "结束点名").Padding(2, 8).Clicked() {
+					a.EndCheckIn()
+				}
+			} else {
+				if ui.Button(c, "再点名一次").Padding(2, 8).Clicked() {
+					a.StartCheckIn()
+				}
+			}
+		})
+	})
+}
+
+// checkInNameList renders up to four machine names so the card stays one line
+// tall in a 60-seat room.
+func checkInNameList(students []core.StudentInfo) string {
+	const limit = 4
+	names := make([]string, 0, limit)
+	for i, st := range students {
+		if i >= limit {
+			break
+		}
+		name := st.MachineName
+		if name == "" {
+			name = st.StudentNo
+		}
+		if st.Name != "" {
+			name += "(" + st.Name + ")"
+		}
+		names = append(names, name)
+	}
+	out := strings.Join(names, "、")
+	if len(students) > limit {
+		out += fmt.Sprintf(" 等 %d 台", len(students))
+	}
+	return out
+}
+
 func (a *App) buildSidePolicy(c *ui.Context, pal theme.Palette) {
 	ui.Column(c).Grow(1).FillWidth().Gap(8).Children(func() {
 		ui.Scroll(c).Grow(1).FillWidth().Gap(8).ScrollbarAxes(false, true).Scrollbars(true).KeepScrollbars(true).Children(func() {
@@ -502,7 +589,9 @@ func (a *App) buildSidePolicy(c *ui.Context, pal theme.Palette) {
 			}
 			if a.policyMode == "whitelist" {
 				ui.Text(c, "只允许运行的进程 (逗号分隔)").FontSize(11).TextColor(pal.TextMuted)
-				ui.TextInput(c, &a.allowedAppsInput).Placeholder("例如：notepad.exe, editor.exe")
+				ui.TextInput(c, &a.allowedAppsInput).Placeholder("例如：C:\\Office\\WINWORD.EXE, notepad.exe")
+				ui.Text(c, "可填程序名（任意目录生效）或完整路径（只允许该位置的程序）。").FontSize(11).TextColor(pal.TextMuted)
+				ui.Checkbox(c, &a.verifySignatures, "白名单程序须有有效数字签名（Windows，防改名/替换绕过）")
 				ui.Text(c, "只允许访问的网址域名").FontSize(11).TextColor(pal.TextMuted)
 				ui.TextInput(c, &a.allowedSitesInput).Placeholder("例如：school.edu.cn, docs.example.com")
 			} else {
@@ -512,8 +601,16 @@ func (a *App) buildSidePolicy(c *ui.Context, pal theme.Palette) {
 				ui.TextInput(c, &a.blockedSitesInput).Placeholder("例如：example.com, video.example.com")
 			}
 			ui.Text(c, "网站规则仅适用于已配置学生机代理 "+core.ClassroomProxyAddr+" 的浏览器（HTTP/HTTPS）。").FontSize(11).TextColor(pal.TextMuted)
+			ui.Text(c, "右键学生机可单独「禁止上网」：Windows 学生端会自动把系统代理切到本地过滤代理并在恢复时还原；其他系统仅本地代理生效。").FontSize(11).TextColor(pal.TextMuted)
 			ui.Text(c, "黑屏锁定提示语").FontSize(11).TextColor(pal.TextMuted)
 			ui.TextInput(c, &a.lockMessage)
+			ui.Checkbox(c, &a.restartOnGiveUp, "守护进程连续重启失败后继续慢速重试（需已安装学生端守护）")
+			ui.Text(c, "学生端内嵌守护（同一程序 matrixclass-student 的 -watchdog 副本 / Windows 服务）会在学生端被杀/崩溃时自动拉起；关闭这一项时，连续失败超限后守护会退出并记录事件。").FontSize(11).TextColor(pal.TextMuted)
+			ui.Checkbox(c, &a.lockOnDisconnect, "断线锁屏（失联超时后锁定学生屏幕，恢复自动解锁）")
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "失联超时（秒，5-600）").FontSize(11).TextColor(pal.TextMuted)
+				ui.TextInput(c, &a.lockOnDisconnectTimeout).Placeholder("10").Width(72)
+			})
 			for _, student := range a.listStudents() {
 				if label := a.policyResultLabel(student.ID); label != "" {
 					ui.Text(c, fmt.Sprintf("%s · %s：%s", student.MachineName, student.ID, label)).FontSize(12)
@@ -554,6 +651,19 @@ func (a *App) buildStatusBar(c *ui.Context, pal theme.Palette) {
 		ui.Text(c, fmt.Sprintf("已签到: %d", checkedIn)).FontSize(11).TextColor(pal.StatusBarText)
 		ui.Text(c, fmt.Sprintf("频道: %s", a.channel)).FontSize(11).TextColor(pal.StatusBarText)
 		ui.Text(c, fmt.Sprintf("当前模式: %s", a.activeModeLabel)).FontSize(11).Bold().TextColor(pal.Accent)
+		if a.Broadcasting() {
+			if h := a.BroadcastHealth(); !h.Healthy {
+				label := "广播异常"
+				if h.Message != "" && h.Message != "等待首帧" {
+					label = "广播异常: " + h.Message
+				}
+				ui.Text(c, label).FontSize(11).Bold().TextColor(pal.Danger)
+			} else if h.Message == "等待首帧" {
+				ui.Text(c, "广播启动中").FontSize(11).TextColor(pal.TextMuted)
+			} else {
+				ui.Text(c, "广播正常").FontSize(11).TextColor(pal.Success)
+			}
+		}
 		ui.Spacer(c)
 		ui.Text(c, a.statusNote).FontSize(11).TextColor(pal.TextMuted).SingleLine()
 		ui.Text(c, fmt.Sprintf("会话:%d | Tx:%dKB/s | 丢包:%.2f%%",

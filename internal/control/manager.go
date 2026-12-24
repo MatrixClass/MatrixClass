@@ -5,6 +5,7 @@ import (
 	"errors"
 	"nexlab/internal/core"
 	"sync"
+	"time"
 )
 
 var _ core.ControlEngine = (*Manager)(nil)
@@ -55,6 +56,9 @@ func (m *Manager) ApplyPolicy(rule core.PolicyRule) error {
 	if err := m.policy.ApplyRule(rule); err != nil {
 		return err
 	}
+	// Optional lock-on-disconnect follows the policy lifecycle: enabling it
+	// arms the heartbeat watchdog, revoking the policy disables it.
+	m.lock.ConfigureDisconnectLock(rule.LockOnDisconnect, time.Duration(rule.LockOnDisconnectAfter)*time.Second)
 
 	m.mu.Lock()
 	wasLockedByPolicy := m.lockedByPolicy
@@ -123,6 +127,12 @@ func (m *Manager) EmergencyUnlock(password string) (bool, error) {
 		m.mu.Unlock()
 	}
 	return ok, err
+}
+
+// UnlockScreenFromLocalPassword releases the screen lock after the student
+// client verified its locally configured exit password.
+func (m *Manager) UnlockScreenFromLocalPassword() error {
+	return m.lock.UnlockFromLocalPassword()
 }
 
 func (m *Manager) LockState() LockState {

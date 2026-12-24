@@ -3,7 +3,9 @@ package teacher
 import (
 	"context"
 	"errors"
+	"math/rand"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,6 +46,10 @@ type Options struct {
 	// Fingerprint is the teacher identity fingerprint students pin to.
 	Fingerprint string
 	Services    Services
+	// ScreenLister reports the displays of this machine for multi-screen
+	// broadcast. Nil means "one display", which keeps headless builds and tests
+	// on the single-stream path.
+	ScreenLister func() ([]core.ScreenInfo, error)
 }
 
 const (
@@ -141,8 +147,12 @@ type App struct {
 	lockedIDs         map[string]bool
 	lockMessageSnap   string
 	lockMessage       string
-	activeModeLabel   string
-	statusNote        string
+	// Optional lock-on-disconnect policy (default off) and its heartbeat
+	// timeout in seconds, edited as text in the policy panel.
+	lockOnDisconnect        bool
+	lockOnDisconnectTimeout string
+	activeModeLabel         string
+	statusNote              string
 
 	// Bottom-right fixed volume sliders
 	volume       float64 // 0..100
@@ -180,6 +190,10 @@ type App struct {
 	examPointsInput    float64
 	examDraftQuestions []core.ExamQuestion
 	examPublished      bool
+	// Essay grading panel: the submission currently expanded and the raw
+	// points text keyed by studentID -> questionID.
+	gradingSubID     string
+	essayGradeInputs map[string]map[string]string
 
 	// File distribution & collection state
 	distributePath     string
@@ -193,52 +207,82 @@ type App struct {
 	collectingHomework bool
 
 	// Chat & Policy state
-	chatInput         string
-	policyMode        string
-	policyActive      bool
-	policyMu          sync.Mutex
-	policyRequest     string
-	policySequence    uint64
-	policySnapshot    core.PolicyRule
-	policyResults     map[string]string
+	chatInput      string
+	policyMode     string
+	policyActive   bool
+	policyMu       sync.Mutex
+	policyRequest  string
+	policySequence uint64
+	policySnapshot core.PolicyRule
+	policyResults  map[string]string
+	// noInternetIDs holds students individually blocked from the internet via
+	// the context menu ("禁止上网"). It is layered on top of policySnapshot
+	// whenever the class policy is published or replayed on registration.
+	noInternetIDs     map[string]bool
 	blockedAppsInput  string
 	allowedAppsInput  string
 	blockedSitesInput string
 	allowedSitesInput string
+	// verifySignatures 要求白名单内的程序带有效数字签名（Windows Authenticode），
+	// 防止学生用同名程序或替换文件绕过白名单。仅白名单模式生效。
+	verifySignatures bool
+	// restartOnGiveUp 下发给学生端内嵌守护进程（matrixclass-student -watchdog / -service run）：连续重启
+	// 次数超限后仍慢速重试，而不是退出守望。默认关闭。
+	restartOnGiveUp bool
 
 	// Widget states
-	settingsOpen          bool
-	settingsTab           string
-	lastChatCount         int
-	settingsSnapshot      settingsDraft
-	fileDistHidden        map[string]bool
-	renamingGroupID       string
-	renameGroupInput      string
-	remoteCmdWorkDir      string
-	remoteAppPicked       string
-	networkConfigOpen     bool
-	networkModeInput      string
-	networkInterfaceInput string
-	networkIgnoreVirtual  bool
-	networkIgnoreVPN      bool
-	policyModal           bool
-	channelModal          bool
-	channelInput          string
-	pendingChannel        string
-	channelNum            float64
-	authUsername          string
-	authPasswordHash      string
-	loginUserInput        string
-	loginPassInput        string
-	loginError            string
-	recentChannels        []string
-	store                 *store.Store
-	onChannelSelected     func(string)
+	settingsOpen             bool
+	settingsTab              string
+	lastChatCount            int
+	settingsSnapshot         settingsDraft
+	fileDistHidden           map[string]bool
+	renamingGroupID          string
+	renameGroupInput         string
+	remoteCmdWorkDir         string
+	remoteAppPicked          string
+	networkConfigOpen        bool
+	networkModeInput         string
+	networkInterfaceInput    string
+	networkIgnoreVirtual     bool
+	networkIgnoreVPN         bool
+	policyModal              bool
+	checkInActive            bool
+	pickerOpen               bool
+	pickerScopeIdx           int
+	pickerNotify             bool
+	pickerDrawn              []string
+	pickerCycle              int
+	pickerCurrent            core.StudentInfo
+	pickerHasCurrent         bool
+	pickerRemaining          int
+	pickerTotal              int
+	pickerRnd                *rand.Rand
+	screenLister             func() ([]core.ScreenInfo, error)
+	screensCache             []core.ScreenInfo
+	screensLoaded            bool
+	screenPickOpen           bool
+	broadcastScreens         []int
+	broadcastForceFullscreen bool
+	channelModal             bool
+	channelInput             string
+	pendingChannel           string
+	channelNum               float64
+	authUsername             string
+	authPasswordHash         string
+	loginUserInput           string
+	loginPassInput           string
+	loginError               string
+	recentChannels           []string
+	store                    *store.Store
+	onChannelSelected        func(string)
 
 	// Lock-free snapshots for background media/transport goroutines
 	broadcastAudience     atomic.Pointer[[]string]
+	broadcastHealth       atomic.Pointer[core.BroadcastHealth]
 	theatreSnapshot       atomic.Pointer[theatrePlayback]
 	broadcastWindowedFlag atomic.Bool
+	broadcastForceFlag    atomic.Bool
+	broadcastScreensFlag  atomic.Pointer[[]int]
 	voiceFlag             atomic.Bool
 	theatreFlag           atomic.Bool
 	mcastFlag             atomic.Bool
@@ -277,62 +321,65 @@ func New(opts Options) *App {
 		archiveDir = defaultDownloadsDir()
 	}
 	app := &App{
-		autoCheck:         true,
-		opts:              opts.Services,
-		fingerprint:       opts.Fingerprint,
-		store:             opts.Store,
-		onChannelSelected: opts.OnChannelSelected,
-		teacherID:         opts.TeacherID,
-		teacherName:       opts.TeacherName,
-		channel:           opts.Channel,
-		dark:              false,
-		channelModal:      opts.PromptChannel,
-		channelInput:      opts.Channel,
-		channelNum:        parseChannelNum(opts.Channel),
-		authUsername:      "admin",
-		loginUserInput:    "admin",
-		broadcastWindowed: true,
-		mainTab:           TabSeatMap,
-		sideTab:           SideTabChatQueue,
-		leftPaneSize:      185,
-		mainSplitPct:      72,
-		selectedGroup:     "all",
-		selectedIDs:       make(map[string]bool),
-		itemBounds:        make(map[string]ui.Rect),
-		marqueeBase:       make(map[string]bool),
-		lockMessage:       "请注意听讲，教师已锁定屏幕。",
-		activeModeLabel:   "待机监听",
-		statusNote:        "就绪 · 局域网低延迟组播通道正常",
-		volume:            75,
-		micVolume:         80,
-		monitorFPS:        15,
-		monitorQual:       75,
-		useMulticast:      true,
-		monitorTiles:      make(map[string]*ui.Bitmap),
-		pendingMonitor:    make(map[string]*core.VideoFrame),
-		theatreMedia:      nil,
-		theatre:           core.TheatreState{Volume: 0.75},
-		theatreStreamURL:  opts.TheatreStreamURL,
-		examTitleInput:    "随堂小测：计算机网络基础",
-		examDurInput:      10,
-		examKindInput:     "single",
-		examPromptInput:   "UDP 协议提供面向连接、可靠的字节流服务吗？",
-		examOptionsInput:  "是,否",
-		examAnswerInput:   "否",
-		examPointsInput:   100,
-		distributePath:    "",
-		remoteDir:         "",
-		remoteShell:       string(remoteexec.DefaultShell()),
-		remoteTimeout:     60,
-		remoteExecPanel:   remoteExecPanelLaunch,
-		collectSaveDir:    archiveDir,
-		autoOpenFile:      false,
-		fileTargetAll:     true,
-		policyMode:        "blacklist",
-		blockedAppsInput:  "",
-		allowedAppsInput:  "",
-		blockedSitesInput: "",
-		allowedSitesInput: "",
+		autoCheck:                true,
+		opts:                     opts.Services,
+		fingerprint:              opts.Fingerprint,
+		store:                    opts.Store,
+		screenLister:             opts.ScreenLister,
+		onChannelSelected:        opts.OnChannelSelected,
+		teacherID:                opts.TeacherID,
+		teacherName:              opts.TeacherName,
+		channel:                  opts.Channel,
+		dark:                     false,
+		channelModal:             opts.PromptChannel,
+		channelInput:             opts.Channel,
+		channelNum:               parseChannelNum(opts.Channel),
+		authUsername:             "admin",
+		loginUserInput:           "admin",
+		broadcastWindowed:        true,
+		broadcastForceFullscreen: true,
+		mainTab:                  TabSeatMap,
+		sideTab:                  SideTabChatQueue,
+		leftPaneSize:             185,
+		mainSplitPct:             72,
+		selectedGroup:            "all",
+		selectedIDs:              make(map[string]bool),
+		itemBounds:               make(map[string]ui.Rect),
+		marqueeBase:              make(map[string]bool),
+		lockMessage:              "请注意听讲，教师已锁定屏幕。",
+		lockOnDisconnectTimeout:  "10",
+		activeModeLabel:          "待机监听",
+		statusNote:               "就绪 · 局域网低延迟组播通道正常",
+		volume:                   75,
+		micVolume:                80,
+		monitorFPS:               15,
+		monitorQual:              75,
+		useMulticast:             true,
+		monitorTiles:             make(map[string]*ui.Bitmap),
+		pendingMonitor:           make(map[string]*core.VideoFrame),
+		theatreMedia:             nil,
+		theatre:                  core.TheatreState{Volume: 0.75},
+		theatreStreamURL:         opts.TheatreStreamURL,
+		examTitleInput:           "随堂小测：计算机网络基础",
+		examDurInput:             10,
+		examKindInput:            "single",
+		examPromptInput:          "UDP 协议提供面向连接、可靠的字节流服务吗？",
+		examOptionsInput:         "是,否",
+		examAnswerInput:          "否",
+		examPointsInput:          100,
+		distributePath:           "",
+		remoteDir:                "",
+		remoteShell:              string(remoteexec.DefaultShell()),
+		remoteTimeout:            60,
+		remoteExecPanel:          remoteExecPanelLaunch,
+		collectSaveDir:           archiveDir,
+		autoOpenFile:             false,
+		fileTargetAll:            true,
+		policyMode:               "blacklist",
+		blockedAppsInput:         "",
+		allowedAppsInput:         "",
+		blockedSitesInput:        "",
+		allowedSitesInput:        "",
 	}
 	app.Start(context.Background())
 	app.loadPersistedState()
@@ -459,6 +506,12 @@ func (a *App) loadPersistedState() {
 		if cfg.LockMessage != "" {
 			a.lockMessage = cfg.LockMessage
 		}
+		a.verifySignatures = cfg.VerifySignatures
+		a.restartOnGiveUp = cfg.RestartOnGiveUp
+		a.lockOnDisconnect = cfg.LockOnDisconnect
+		if cfg.LockOnDisconnectAfter > 0 {
+			a.lockOnDisconnectTimeout = strconv.Itoa(cfg.LockOnDisconnectAfter)
+		}
 	}
 	if recent, err := a.store.ListRecentChannels(8); err == nil {
 		a.recentChannels = recent
@@ -521,8 +574,13 @@ func (a *App) savePersistedSettings() error {
 		PolicyMode:         a.policyMode,
 		BlockedApps:        a.blockedAppsInput,
 		AllowedApps:        a.allowedAppsInput,
+		VerifySignatures:   a.verifySignatures,
+		RestartOnGiveUp:    a.restartOnGiveUp,
 		BlockedSites:       a.blockedSitesInput,
 		LockMessage:        a.lockMessage,
+		LockOnDisconnect:   a.lockOnDisconnect,
+		// Persist the effective timeout even when the mode is off.
+		LockOnDisconnectAfter: a.disconnectLockTimeoutSeconds(),
 	})
 }
 
@@ -537,6 +595,9 @@ func (a *App) persistedChannel() string {
 
 func (a *App) syncRuntimeFlags() {
 	a.broadcastWindowedFlag.Store(a.broadcastWindowed)
+	a.broadcastForceFlag.Store(a.broadcastForceFullscreen)
+	selectedScreens := append([]int(nil), a.broadcastScreens...)
+	a.broadcastScreensFlag.Store(&selectedScreens)
 	a.voiceFlag.Store(a.voiceActive)
 	a.theatreFlag.Store(a.theatre.Playing)
 	a.mcastFlag.Store(a.useMulticast)
@@ -723,6 +784,14 @@ func (a *App) View(c *ui.Context) {
 	}
 	ui.Modal(c, &a.networkConfigOpen, func() {
 		a.buildNetworkConfigModal(c, pal)
+	})
+
+	ui.Modal(c, &a.pickerOpen, func() {
+		a.buildRandomPickModal(c, pal)
+	})
+
+	ui.Modal(c, &a.screenPickOpen, func() {
+		a.buildScreenPickerModal(c, pal)
 	})
 
 	ui.Modal(c, &a.policyModal, func() {

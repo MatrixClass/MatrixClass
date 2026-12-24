@@ -147,6 +147,8 @@ func NewRuntimeWithStore(channel, teacherID, teacherName, archiveDir string, dbS
 		PromptChannel:     promptChannel,
 		OnChannelSelected: onChannel,
 		Fingerprint:       fingerprint,
+		// 讲台机器常常接投影 + 副屏，这里交给媒体层枚举真实显示器。
+		ScreenLister: media.ListScreens,
 		Services: teacher.Services{
 			Transport: tr,
 			Media:     md,

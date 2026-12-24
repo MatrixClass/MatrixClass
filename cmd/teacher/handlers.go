@@ -101,6 +101,13 @@ func (rt *Runtime) wireHandlers() {
 						_ = sess.SendEnvelope(bEnv)
 					}
 				}
+				if h := rt.App.BroadcastHealth(); h.Active {
+					if hEnv, err := protocol.NewEnvelope(protocol.MsgBroadcastStatus, rt.teacherID, h); err == nil {
+						hEnv.Channel = rt.channel
+						hEnv.Timestamp = time.Now().UnixMilli()
+						_ = sess.SendEnvelope(hEnv)
+					}
+				}
 				if state, ok := rt.App.CurrentTheatrePlayback(); ok {
 					if env, err := protocol.NewEnvelope(protocol.MsgTheatreControl, rt.teacherID, state); err == nil {
 						env.Channel = rt.channel
@@ -193,8 +200,13 @@ func (rt *Runtime) wireHandlers() {
 				}
 				sub.StudentID = studentID
 				// Persist the server-graded result, not the student's
-				// self-reported score.
-				graded := rt.Exam.SubmitAnswer(sub)
+				// self-reported score. Submissions are single-shot unless the
+				// teacher reopened the student, and late answers are rejected.
+				graded, err := rt.Exam.SubmitAnswerChecked(sub, time.Now())
+				if err != nil {
+					log.Printf("reject exam answer from %s: %v", studentID, err)
+					break
+				}
 				if rt.Store != nil {
 					_ = rt.Store.SaveExamSubmission(graded)
 				}

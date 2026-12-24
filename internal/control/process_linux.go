@@ -71,6 +71,7 @@ func (p *linuxProcessInspector) ListProcesses() ([]ProcessInfo, error) {
 	type candidate struct {
 		pid  uint32
 		name string
+		path string
 	}
 	candidates := make([]candidate, 0, len(entries))
 	parents := make(map[uint32]uint32, len(entries))
@@ -101,7 +102,7 @@ func (p *linuxProcessInspector) ListProcesses() ([]ProcessInfo, error) {
 		}
 		name := readLinuxProcessName(procDir)
 		if name != "" {
-			candidates = append(candidates, candidate{pid: pid, name: name})
+			candidates = append(candidates, candidate{pid: pid, name: name, path: readLinuxProcessPath(procDir)})
 		}
 	}
 	// Exclude this process, its parent chain (session leader, terminal, desktop
@@ -112,7 +113,7 @@ func (p *linuxProcessInspector) ListProcesses() ([]ProcessInfo, error) {
 		if lineage[c.pid] {
 			continue
 		}
-		processes = append(processes, ProcessInfo{PID: c.pid, Name: c.name})
+		processes = append(processes, ProcessInfo{PID: c.pid, Name: c.name, Path: c.path})
 	}
 	return processes, nil
 }
@@ -163,6 +164,17 @@ func linuxParentPIDFromStat(stat string) (uint32, bool) {
 		return 0, false
 	}
 	return uint32(ppid), true
+}
+
+// readLinuxProcessPath resolves /proc/<pid>/exe so policy entries that name a
+// full path can tell two same-named binaries apart. The link may be missing or
+// unreadable for restricted processes, in which case Path stays empty.
+func readLinuxProcessPath(procDir string) string {
+	target, err := os.Readlink(filepath.Join(procDir, "exe"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSuffix(target, " (deleted)")
 }
 
 func readLinuxProcessName(procDir string) string {

@@ -669,3 +669,40 @@ func TestManagerControlEngineIntegration(t *testing.T) {
 		t.Fatalf("engine.ExecutePower error = %v, logoffs = %d", err, powerExec.logoffs)
 	}
 }
+
+func TestBlockInternetDeniesEveryDomain(t *testing.T) {
+	for _, rule := range []core.PolicyRule{
+		{Mode: PolicyModeOff, BlockInternet: true},
+		{Mode: PolicyModeWhitelist, AllowedDomains: []string{"school.edu.cn"}, BlockInternet: true},
+		{Mode: PolicyModeBlacklist, BlockInternet: true},
+	} {
+		for _, host := range []string{"school.edu.cn", "example.com", "127.0.0.1"} {
+			if CheckDomainAllowed(host, rule) {
+				t.Fatalf("BlockInternet must deny %q under %+v", host, rule)
+			}
+		}
+	}
+	if !CheckDomainAllowed("example.com", core.PolicyRule{Mode: PolicyModeOff}) {
+		t.Fatal("off rule without BlockInternet should allow domains")
+	}
+}
+
+func TestBlockInternetSurvivesRuleNormalization(t *testing.T) {
+	enforcer := NewPolicyEnforcer(PolicyOptions{})
+	defer enforcer.Close()
+	if err := enforcer.ApplyRule(core.PolicyRule{Mode: PolicyModeOff, BlockInternet: true}); err != nil {
+		t.Fatalf("ApplyRule error = %v", err)
+	}
+	if rule := enforcer.Rule(); !rule.BlockInternet {
+		t.Fatalf("rule lost BlockInternet after ApplyRule: %+v", rule)
+	}
+	if enforcer.IsDomainAllowed("example.com") {
+		t.Fatal("BlockInternet rule must deny example.com through the enforcer")
+	}
+	if err := enforcer.ApplyRule(core.PolicyRule{Mode: PolicyModeOff, BlockInternet: false}); err != nil {
+		t.Fatalf("ApplyRule error = %v", err)
+	}
+	if !enforcer.IsDomainAllowed("example.com") {
+		t.Fatal("clearing BlockInternet must allow domains again")
+	}
+}

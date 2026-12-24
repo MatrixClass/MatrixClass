@@ -708,3 +708,63 @@ func TestReplaceFailurePreservesDestination(t *testing.T) {
 		t.Fatalf("lost existing file: %q, %v", data, err)
 	}
 }
+
+func TestReceiveOfferDoesNotOverwriteExistingDifferentFile(t *testing.T) {
+	dir := t.TempDir()
+	original := []byte("first student")
+	destPath := filepath.Join(dir, "homework.txt")
+	if err := os.WriteFile(destPath, original, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("second student")
+	service := NewService(Config{ReceiveDir: dir})
+	offer := FileOffer{TaskID: "no-overwrite", FileName: "homework.txt", TotalBytes: int64(len(payload)), SHA256: sha256Hex(payload)}
+	client, server := net.Pipe()
+	resultCh := make(chan error, 1)
+	go func() {
+		_, err := service.receiveOffer(context.Background(), server, offer, destPath, core.TransferSubmit)
+		resultCh <- err
+	}()
+	if _, msgType, _, err := protocol.ReadFrame(client); err != nil || msgType != protocol.MsgFileAck {
+		t.Fatalf("read ack: type=%d err=%v", msgType, err)
+	}
+	chunk := make([]byte, 8+len(payload))
+	binary.BigEndian.PutUint64(chunk[:8], 0)
+	copy(chunk[8:], payload)
+	if err := protocol.WriteFrame(client, protocol.StreamFile, protocol.MsgFileChunk, chunk); err != nil {
+		t.Fatal(err)
+	}
+	complete, _ := json.Marshal(FileComplete{TaskID: offer.TaskID, DoneBytes: int64(len(payload)), Success: true})
+	if err := protocol.WriteFrame(client, protocol.StreamFile, protocol.MsgFileComplete, complete); err != nil {
+		t.Fatal(err)
+	}
+	if _, msgType, _, err := protocol.ReadFrame(client); err != nil || msgType != protocol.MsgFileComplete {
+		t.Fatalf("read final complete: type=%d err=%v", msgType, err)
+	}
+	if err := <-resultCh; err != nil {
+		t.Fatalf("receiveOffer error = %v", err)
+	}
+	gotOriginal, err := os.ReadFile(destPath)
+	if err != nil || !bytes.Equal(gotOriginal, original) {
+		t.Fatalf("original file changed: got %q err=%v", gotOriginal, err)
+	}
+	gotSecond, err := os.ReadFile(filepath.Join(dir, "homework (2).txt"))
+	if err != nil || !bytes.Equal(gotSecond, payload) {
+		t.Fatalf("renamed file mismatch: got %q err=%v", gotSecond, err)
+	}
+}
+
+func TestUniqueReceivePathReusesIdenticalExistingFile(t *testing.T) {
+	dir := t.TempDir()
+	payload := []byte("same content")
+	destPath := filepath.Join(dir, "same.txt")
+	if err := os.WriteFile(destPath, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := uniqueReceivePath(destPath, int64(len(payload)), sha256Hex(payload)); got != destPath {
+		t.Fatalf("identical file path = %q, want %q", got, destPath)
+	}
+	if got := uniqueReceivePath(destPath, int64(len(payload)), sha256Hex([]byte("other"))); got != filepath.Join(dir, "same (2).txt") {
+		t.Fatalf("conflicting file path = %q", got)
+	}
+}

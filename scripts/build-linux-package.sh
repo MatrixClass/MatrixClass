@@ -19,7 +19,8 @@ for arch in "$@"; do
   mkdir -p "$stage"
   cp "$output_dir/matrixclass-teacher-linux-$arch" "$output_dir/matrixclass-student-linux-$arch" "$stage/"
   for f in matrixclass-teacher.desktop matrixclass-student.desktop matrixclass.svg matrixclass-student.png matrixclass-teacher.png \
-           matrixclass-teacher.service matrixclass-student.service matrixclass-student-helper.sh matrixclass-student-autostart.desktop \
+           matrixclass-teacher.service matrixclass-student.service matrixclass-student-system.service \
+           matrixclass-student-helper.sh matrixclass-student-autostart.desktop \
            install.sh uninstall.sh README.md; do
     cp "$repo_root/packaging/linux/$f" "$stage/"
   done

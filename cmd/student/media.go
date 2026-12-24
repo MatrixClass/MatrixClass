@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"nexlab/internal/core"
 	"nexlab/internal/media"
 	"nexlab/internal/protocol"
 	"nexlab/internal/ui/student"
@@ -16,7 +17,7 @@ func (rt *Runtime) broadcastDecodeLoop() {
 		case <-rt.lifecycleCtx.Done():
 			return
 		case data := <-rt.bcastDecodeCh:
-			frame, err := rt.Media.DecodeFrame(data)
+			frame, err := rt.decodeBroadcastPayload(data)
 			if err == nil && frame != nil {
 				rt.App.UpdateVideoFrame(frame)
 			} else if err != nil && rt.App.Mode() == student.ModeBroadcast && time.Since(lastRequest) >= time.Second {
@@ -26,6 +27,19 @@ func (rt *Runtime) broadcastDecodeLoop() {
 			}
 		}
 	}
+}
+
+// decodeBroadcastPayload strips the multi-screen header and decodes one
+// broadcast frame. Legacy single-screen payloads carry no header and decode as
+// display 0, so old teacher clients keep working.
+func (rt *Runtime) decodeBroadcastPayload(data []byte) (*core.VideoFrame, error) {
+	screen, payload := protocol.DecodeScreenFrame(data)
+	frame, err := rt.Media.DecodeFrame(payload)
+	if err != nil || frame == nil {
+		return frame, err
+	}
+	frame.ScreenIndex = screen
+	return frame, nil
 }
 
 func enqueueLatestFrame(queue chan []byte, data []byte) bool {

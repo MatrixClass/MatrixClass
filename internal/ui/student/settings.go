@@ -2,8 +2,6 @@ package student
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
@@ -14,6 +12,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"nexlab/internal/exitpass"
 	"nexlab/internal/transport"
 	"nexlab/internal/ui/theme"
 	"nexlab/internal/updates"
@@ -107,20 +106,33 @@ const (
 	passwordModeSettings = "settings-auth"
 )
 
-func hashExitPassword(raw string) string {
-	sum := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(sum[:])
-}
-
 func (a *App) loadExitPasswordHash() string {
-	if a.exitPasswordPath == "" {
+	if a.exitPasswordStore == nil {
 		return ""
 	}
-	b, err := os.ReadFile(a.exitPasswordPath)
+	hash, _, err := a.exitPasswordStore.Load()
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(b))
+	return hash
+}
+
+// verifyExitPassword checks raw against the stored hash. A successful match
+// against a legacy unsalted SHA-256 value upgrades it to a salted hash on a
+// best-effort basis.
+func (a *App) verifyExitPassword(raw string) bool {
+	a.mu.Lock()
+	stored := a.exitPasswordHash
+	a.mu.Unlock()
+	ok, legacy := exitpass.Verify(stored, raw)
+	if ok && legacy && a.exitPasswordStore != nil {
+		if newHash, upgraded := a.exitPasswordStore.UpgradeLegacy(raw); upgraded {
+			a.mu.Lock()
+			a.exitPasswordHash = newHash
+			a.mu.Unlock()
+		}
+	}
+	return ok
 }
 
 func (a *App) loadChannel() string {
@@ -167,6 +179,24 @@ func (a *App) saveChannel(raw string) error {
 	return nil
 }
 
+// saveSetupTeacherIP stores the optional teacher address typed on the first run
+// dialog. Leaving it blank keeps auto-discovery, and it only reports changed
+// when the value really differs so first runs still connect exactly once.
+func (a *App) saveSetupTeacherIP() (bool, error) {
+	a.mu.Lock()
+	ip := strings.TrimSpace(a.teacherIP)
+	cfg := a.networkConfig
+	a.mu.Unlock()
+	if ip == cfg.TeacherIP {
+		return false, nil
+	}
+	cfg.TeacherIP = ip
+	if err := a.ApplyNetworkConfig(cfg); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (a *App) InitialSetupRequired() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -180,23 +210,40 @@ func (a *App) Channel() string {
 }
 
 func (a *App) saveExitPassword(raw string) error {
-	hash := hashExitPassword(raw)
-	if a.exitPasswordPath != "" {
-		if err := os.MkdirAll(filepath.Dir(a.exitPasswordPath), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(a.exitPasswordPath, []byte(hash+"\n"), 0o600); err != nil {
-			return err
-		}
+	if a.exitPasswordStore == nil {
+		return errors.New("未配置退出密码存储位置")
 	}
+	primary, legacy := a.exitPasswordStore.Paths()
+	if primary == "" && legacy == "" {
+		// In-memory only (tests and embedded demo mode).
+		hash, err := exitpass.HashPassword(raw)
+		if err != nil {
+			return err
+		}
+		a.mu.Lock()
+		a.exitPasswordHash = hash
+		a.mu.Unlock()
+		return nil
+	}
+	if err := a.exitPasswordStore.SavePassword(raw); err != nil {
+		return err
+	}
+	hash, _, err := a.exitPasswordStore.Load()
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
 	a.exitPasswordHash = hash
+	a.mu.Unlock()
 	return nil
 }
 
 func (a *App) clearExitPassword() {
+	a.mu.Lock()
 	a.exitPasswordHash = ""
-	if a.exitPasswordPath != "" {
-		_ = os.Remove(a.exitPasswordPath)
+	a.mu.Unlock()
+	if a.exitPasswordStore != nil {
+		_ = a.exitPasswordStore.Clear()
 	}
 }
 
@@ -280,8 +327,8 @@ func (a *App) showPasswordWindow(mode string) {
 		windowHeight := 250
 		minWindowHeight := 220
 		if setup {
-			windowHeight = 380
-			minWindowHeight = 340
+			windowHeight = 420
+			minWindowHeight = 380
 		}
 		if w == nil {
 			w = mygo.NewWindow(mygo.WindowOptions{
@@ -328,6 +375,7 @@ func (a *App) ExitPasswordView(c *ui.Context) {
 			ui.Text(c, "首次启动：设置学生端参数").FontSize(17).Bold()
 			ui.Text(c, "设置频道 ID 和学生端退出密码后才会连接教师端。").FontSize(12).TextColor(theme.GetPalette(false).TextMuted)
 			ui.TextInput(c, &a.channelInput).Placeholder("频道 ID（仅数字）").FillWidth().AutoFocus()
+			ui.TextInput(c, &a.teacherIP).Placeholder("教师机 IP（可选，留空自动发现）").FillWidth()
 			ui.TextInput(c, &a.exitPasswordInput).Password().Placeholder("设置退出密码").FillWidth()
 			ui.TextInput(c, &a.exitPasswordConfirm).Password().Placeholder("再次输入退出密码").FillWidth()
 			if a.trust != nil {
@@ -340,11 +388,14 @@ func (a *App) ExitPasswordView(c *ui.Context) {
 					a.exitPasswordError = err.Error()
 				} else if err := a.saveChannel(a.channelInput); err != nil {
 					a.exitPasswordError = err.Error()
+				} else if changed, err := a.saveSetupTeacherIP(); err != nil {
+					a.exitPasswordError = err.Error()
 				} else if err := a.saveExitPassword(a.exitPasswordInput); err != nil {
 					a.exitPasswordError = "保存失败: " + err.Error()
 				} else {
 					a.passwordMode = passwordModeExit
-					if a.onSetupComplete != nil {
+					// 改过教师机 IP 时 ApplyNetworkConfig 已经触发重连，别再连一次。
+					if !changed && a.onSetupComplete != nil {
 						a.onSetupComplete(a.channel)
 					}
 					a.closeExitPasswordWindow()
@@ -355,7 +406,7 @@ func (a *App) ExitPasswordView(c *ui.Context) {
 			ui.Text(c, "请输入学生端密码后进入参数设置。").FontSize(12).TextColor(theme.GetPalette(false).TextMuted)
 			ui.TextInput(c, &a.exitPasswordInput).Password().Placeholder("学生端密码").FillWidth().AutoFocus()
 			if ui.PrimaryButton(c, "验证并继续").Clicked() {
-				if hashExitPassword(a.exitPasswordInput) != a.exitPasswordHash {
+				if !a.verifyExitPassword(a.exitPasswordInput) {
 					a.exitPasswordError = "密码错误"
 				} else {
 					a.mu.Lock()
@@ -376,7 +427,7 @@ func (a *App) ExitPasswordView(c *ui.Context) {
 			ui.Text(c, "请输入学生端密码后关闭学生端。").FontSize(12).TextColor(theme.GetPalette(false).TextMuted)
 			ui.TextInput(c, &a.exitPasswordInput).Password().Placeholder("学生端密码").FillWidth().AutoFocus()
 			if ui.PrimaryButton(c, "确认退出").Clicked() {
-				if hashExitPassword(a.exitPasswordInput) != a.exitPasswordHash {
+				if !a.verifyExitPassword(a.exitPasswordInput) {
 					a.exitPasswordError = "密码错误"
 				} else {
 					a.mu.Lock()

@@ -25,6 +25,13 @@ type Manager struct {
 
 	recMu    sync.Mutex
 	recorder *LessonRecorder
+
+	// Multi-screen broadcast state: one capturer and one codec per additional
+	// display, so each display is an independent stream with its own encoder
+	// state (a single H.264 MFT would interleave the displays otherwise).
+	screenMu        sync.Mutex
+	screenCapturers map[int]*ScreenCapturer
+	screenCodecs    map[int]*HybridVideoCodec
 }
 
 func NewManager(opts ManagerOptions) (*Manager, error) {
@@ -52,6 +59,141 @@ func (m *Manager) CaptureScreen() (*core.VideoFrame, error) {
 
 func (m *Manager) CaptureScreenMax(maxW, maxH int) (*core.VideoFrame, error) {
 	return m.capturer.CaptureScreenScaled(maxW, maxH, m.preferH264MFT)
+}
+
+// CaptureScreenIndexMax captures one display of a multi-screen broadcast.
+// Screen 0 (or a negative index) is the primary display and shares the default
+// capturer, so single-screen behaviour is unchanged.
+func (m *Manager) CaptureScreenIndexMax(screen, maxW, maxH int) (*core.VideoFrame, error) {
+	if screen <= 0 {
+		frame, err := m.capturer.CaptureScreenScaled(maxW, maxH, m.preferH264MFT)
+		if frame != nil {
+			frame.ScreenIndex = 0
+		}
+		return frame, err
+	}
+	capturer, err := m.screenCapturer(screen)
+	if err != nil {
+		return nil, err
+	}
+	frame, err := capturer.CaptureScreenScaled(maxW, maxH, m.preferH264MFT)
+	if frame != nil {
+		frame.ScreenIndex = screen
+	}
+	return frame, err
+}
+
+func (m *Manager) screenCapturer(screen int) (*ScreenCapturer, error) {
+	m.screenMu.Lock()
+	defer m.screenMu.Unlock()
+	if c := m.screenCapturers[screen]; c != nil {
+		return c, nil
+	}
+	screens, err := listScreens()
+	if err != nil {
+		return nil, err
+	}
+	found := false
+	for _, s := range screens {
+		if s.Index == screen {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil, ErrScreenUnavailable
+	}
+	c := NewScreenCapturer(CaptureOptions{Screen: screen})
+	if m.screenCapturers == nil {
+		m.screenCapturers = make(map[int]*ScreenCapturer)
+	}
+	m.screenCapturers[screen] = c
+	return c, nil
+}
+
+// ScreenFrameChanged reports whether the given display produced a new frame.
+func (m *Manager) ScreenFrameChanged(screen int) bool {
+	if screen <= 0 {
+		return m.capturer.LastFrameChanged()
+	}
+	m.screenMu.Lock()
+	c := m.screenCapturers[screen]
+	m.screenMu.Unlock()
+	if c == nil {
+		return true
+	}
+	return c.LastFrameChanged()
+}
+
+// EncodeScreenFrame encodes one display's frame with that display's own codec.
+func (m *Manager) EncodeScreenFrame(frame *core.VideoFrame, quality int) ([]byte, error) {
+	if frame == nil {
+		return nil, ErrInvalidDimension
+	}
+	if frame.ScreenIndex <= 0 {
+		return m.EncodeFrame(frame, quality)
+	}
+	codec, err := m.screenCodec(frame.ScreenIndex)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := codec.Encode(frame, quality)
+	if err != nil {
+		return nil, err
+	}
+	m.recMu.Lock()
+	rec := m.recorder
+	m.recMu.Unlock()
+	if rec != nil {
+		_ = rec.WriteVideo(frame.Seq, frame.Timestamp, frame.KeyFrame, encoded)
+	}
+	return encoded, nil
+}
+
+func (m *Manager) screenCodec(screen int) (*HybridVideoCodec, error) {
+	m.screenMu.Lock()
+	defer m.screenMu.Unlock()
+	if c := m.screenCodecs[screen]; c != nil {
+		return c, nil
+	}
+	c, err := NewHybridVideoCodec(m.preferH264MFT)
+	if err != nil {
+		return nil, err
+	}
+	if m.screenCodecs == nil {
+		m.screenCodecs = make(map[int]*HybridVideoCodec)
+	}
+	m.screenCodecs[screen] = c
+	return c, nil
+}
+
+// ReleaseScreens closes capturers and codecs for displays that are no longer
+// broadcast, so unplugging a monitor doesn't leak capture resources.
+func (m *Manager) ReleaseScreens(keep []int) {
+	keepSet := make(map[int]bool, len(keep))
+	for _, idx := range keep {
+		keepSet[idx] = true
+	}
+	m.screenMu.Lock()
+	var released []func() error
+	for idx, c := range m.screenCapturers {
+		if keepSet[idx] {
+			continue
+		}
+		released = append(released, c.Close)
+		delete(m.screenCapturers, idx)
+	}
+	for idx, c := range m.screenCodecs {
+		if keepSet[idx] {
+			continue
+		}
+		released = append(released, c.Close)
+		delete(m.screenCodecs, idx)
+	}
+	m.screenMu.Unlock()
+	for _, closeFn := range released {
+		_ = closeFn()
+	}
 }
 
 func (m *Manager) CaptureBackend() CaptureBackend {
@@ -159,11 +301,24 @@ func (m *Manager) RecordingStats() (RecorderStats, bool) {
 }
 
 func (m *Manager) Close() error {
-	return errors.Join(
+	m.screenMu.Lock()
+	screenCapturers := m.screenCapturers
+	screenCodecs := m.screenCodecs
+	m.screenCapturers = nil
+	m.screenCodecs = nil
+	m.screenMu.Unlock()
+	var extra []error
+	for _, c := range screenCapturers {
+		extra = append(extra, c.Close())
+	}
+	for _, c := range screenCodecs {
+		extra = append(extra, c.Close())
+	}
+	return errors.Join(append([]error{
 		m.StopRecording(),
 		m.audio.Close(),
 		m.capturer.Close(),
 		m.videoCodec.Close(),
 		m.audioCodec.Close(),
-	)
+	}, extra...)...)
 }

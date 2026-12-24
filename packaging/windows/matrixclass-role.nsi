@@ -4,6 +4,9 @@ RequestExecutionLevel admin
 !include LogicLib.nsh
 !include MUI2.nsh
 !include WinVer.nsh
+!if "${APP_ROLE}" == "student"
+  !include nsDialogs.nsh
+!endif
 
 !ifndef APP_VERSION
   !define APP_VERSION "0.1.0"
@@ -39,6 +42,12 @@ RequestExecutionLevel admin
   !define MUI_UNICON "${STAGE_DIR}\matrixclass-teacher.ico"
 !endif
 
+!if "${APP_ROLE}" == "student"
+  Var UninstallPasswordDialog
+  Var UninstallPasswordEdit
+  Var UninstallPasswordAttempts
+!endif
+
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -48,6 +57,9 @@ RequestExecutionLevel admin
   !define MUI_FINISHPAGE_RUN_TEXT "启动矩联电子教室教师端"
 !endif
 !insertmacro MUI_PAGE_FINISH
+!if "${APP_ROLE}" == "student"
+  UninstPage custom un.UninstallPasswordPage un.UninstallPasswordLeave
+!endif
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_UNPAGE_FINISH
@@ -76,25 +88,104 @@ Function .onInit
 FunctionEnd
 !endif
 
-!if "${APP_ROLE}" == "student"
-Function .onInstSuccess
-  Exec '"$INSTDIR\matrixclass-student.exe"'
+
+; Uninstaller password page: asks for the student exit password before the
+; uninstaller can continue. Verification is delegated to the installed student
+; binary (salted PBKDF2 hash in %ProgramData%); the password travels through an
+; environment variable so it never appears in a process command line.
+Function un.UninstallPasswordPage
+  !insertmacro MUI_HEADER_TEXT "卸载验证" "请输入学生端退出密码后再继续卸载。"
+  nsDialogs::Create 1018
+  Pop $UninstallPasswordDialog
+  ${If} $UninstallPasswordDialog == error
+    Abort
+  ${EndIf}
+
+  ${NSD_CreateLabel} 0 0 100% 24u "为防止误卸载或被学生绕过，卸载学生端前需要输入退出密码（与退出学生端、进入参数设置所用密码相同）。"
+  Pop $0
+  ${NSD_CreatePassword} 0 30u 100% 12u ""
+  Pop $UninstallPasswordEdit
+  ${NSD_SetFocus} $UninstallPasswordEdit
+
+  nsDialogs::Show
+FunctionEnd
+
+Function un.UninstallPasswordLeave
+  ${NSD_GetText} $UninstallPasswordEdit $0
+  ${If} $0 == ""
+    MessageBox MB_ICONEXCLAMATION|MB_OK "请输入学生端退出密码。"
+    Abort
+  ${EndIf}
+
+  ; Fail closed: if the verifier binary is missing, refuse to uninstall.
+  IfFileExists "$INSTDIR\matrixclass-student.exe" 0 un_pwd_verifier_missing
+
+  System::Call 'kernel32::SetEnvironmentVariableW(w "MATRIXCLASS_UNINSTALL_PASSWORD", w "$0")i'
+  ClearErrors
+  ExecWait '"$INSTDIR\matrixclass-student.exe" --verify-uninstall-password' $1
+  System::Call 'kernel32::SetEnvironmentVariableW(w "MATRIXCLASS_UNINSTALL_PASSWORD", p 0)i'
+  IfErrors un_pwd_verifier_missing
+  StrCmp $1 "0" un_pwd_accept
+  StrCmp $1 "3" un_pwd_legacy_hash
+
+  IntOp $UninstallPasswordAttempts $UninstallPasswordAttempts + 1
+  ${If} $UninstallPasswordAttempts >= 5
+    MessageBox MB_ICONSTOP|MB_OK "退出密码连续错误次数过多，已取消卸载。"
+    Quit
+  ${EndIf}
+  MessageBox MB_ICONSTOP|MB_OK "退出密码错误，请重新输入。"
+  Abort
+
+un_pwd_legacy_hash:
+  MessageBox MB_ICONSTOP|MB_OK "检测到旧版本未加盐的退出密码，无法用于卸载校验。请先启动一次学生端并输入退出密码完成升级，再重新卸载。"
+  Abort
+
+un_pwd_accept:
+  ${NSD_SetText} $UninstallPasswordEdit ""
+  Return
+
+un_pwd_verifier_missing:
+  MessageBox MB_ICONSTOP|MB_OK "学生端退出密码验证失败或校验程序缺失，已取消卸载。"
+  Abort
 FunctionEnd
 
 Function un.onInit
-  IfFileExists "$INSTDIR\matrixclass-student.exe" 0 done
-  ExecWait '"$INSTDIR\matrixclass-student.exe" --verify-uninstall' $0
-  ${If} $0 != 0
-    MessageBox MB_ICONSTOP|MB_OK "学生端退出密码验证失败，已取消卸载。"
-    Abort
-  ${EndIf}
-done:
+  IfFileExists "$INSTDIR\matrixclass-student.exe" 0 un_pwd_init_missing
+  IfSilent un_pwd_silent_check
+  Return
+
+un_pwd_silent_check:
+  ; A silent uninstall cannot show the password page. It is only allowed when
+  ; the caller supplies the password in MATRIXCLASS_UNINSTALL_PASSWORD.
+  ClearErrors
+  ExecWait '"$INSTDIR\matrixclass-student.exe" --verify-uninstall-password' $0
+  IfErrors un_pwd_silent_failed
+  StrCmp $0 "0" un_pwd_init_ok
+un_pwd_silent_failed:
+  MessageBox MB_ICONSTOP|MB_OK "静默卸载需要先设置环境变量 MATRIXCLASS_UNINSTALL_PASSWORD 为正确的学生端退出密码，已取消卸载。" /SD IDOK
+  Abort
+
+un_pwd_init_missing:
+  MessageBox MB_ICONSTOP|MB_OK "学生端退出密码验证失败或校验程序缺失，已取消卸载。" /SD IDOK
+  Abort
+
+un_pwd_init_ok:
 FunctionEnd
 !endif
 
 Section "矩联电子教室 MatrixClass ${APP_LABEL} ${APP_ARCH}"
   SetOutPath "$INSTDIR"
   SetOverwrite on
+!if "${APP_ROLE}" == "student"
+  ; 升级安装：先停掉旧服务、旧版独立守护（matrixclass-guard.exe，老版本才有）
+  ; 和正在运行的学生端。新版学生端自带守护逻辑，装好后由服务或内嵌看门狗接手。
+  IfFileExists "$INSTDIR\matrixclass-student.exe" 0 student_upgrade_tasks
+  nsExec::ExecToLog '"$INSTDIR\matrixclass-student.exe" -service stop'
+student_upgrade_tasks:
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM matrixclass-guard.exe'
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM matrixclass-student.exe'
+  Sleep 200
+!endif
   ClearErrors
   File /oname=${APP_EXECUTABLE}.new "${STAGE_DIR}\${APP_EXECUTABLE}"
   ${If} ${Errors}
@@ -144,9 +235,34 @@ program_ready:
   CreateShortCut "$SMPROGRAMS\MatrixClass\MatrixClass ${APP_LABEL}.lnk" "$INSTDIR\${APP_EXECUTABLE}" "" "$INSTDIR\${APP_ICON}"
   CreateShortCut "$DESKTOP\MatrixClass ${APP_LABEL}.lnk" "$INSTDIR\${APP_EXECUTABLE}" "" "$INSTDIR\${APP_ICON}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
+
+!if "${APP_ROLE}" == "student"
+  ; 守护逻辑内建在学生端可执行文件里，不再有单独的 matrixclass-guard.exe：
+  ; -service install 把 matrixclass-student.exe 注册成 Windows 服务（开机即起、
+  ; 学生端被杀/崩溃后由服务在用户桌面重新拉起，并带服务自身的失败重启策略）。
+  ; 服务注册失败时退回 HKLM Run + 学生端内嵌看门狗（-watchdog 同程序副本）。
+  DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "MatrixClassStudent"
+  nsExec::ExecToLog '"$INSTDIR\matrixclass-student.exe" -service install'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "服务注册失败（$0），改用登录自启 + 内嵌看门狗。"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "MatrixClassStudent" '"$INSTDIR\matrixclass-student.exe" -autostart'
+    Exec '"$INSTDIR\matrixclass-student.exe"'
+  ${EndIf}
+!endif
 SectionEnd
 
 Section "Uninstall"
+!if "${APP_ROLE}" == "student"
+  DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "MatrixClassStudent"
+  ; 先卸载服务（会停掉它拉起的学生端），再结束残留进程（含旧版独立守护、
+  ; 学生端自己拉起的 -watchdog 副本），否则它们会重新拉起学生端、文件删不掉。
+  nsExec::ExecToLog '"$INSTDIR\matrixclass-student.exe" -service uninstall'
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM matrixclass-guard.exe'
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM matrixclass-student.exe'
+  Sleep 300
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM matrixclass-student.exe'
+!endif
   Delete "$DESKTOP\MatrixClass ${APP_LABEL}.lnk"
   Delete "$SMPROGRAMS\MatrixClass\MatrixClass ${APP_LABEL}.lnk"
   RMDir "$SMPROGRAMS\MatrixClass"

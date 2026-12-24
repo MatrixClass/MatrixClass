@@ -18,6 +18,7 @@ import (
 	"nexlab/internal/control"
 	"nexlab/internal/core"
 	"nexlab/internal/exam"
+	"nexlab/internal/exitpass"
 	"nexlab/internal/filetransfer"
 	"nexlab/internal/media"
 	"nexlab/internal/remoteexec"
@@ -34,6 +35,9 @@ type Runtime struct {
 	Files     *filetransfer.Service
 	Exam      *exam.Service
 	Remote    *remoteexec.Service
+	// DataDir is the per-user MatrixClass data dir (guard config lives in
+	// <DataDir>/guard). Empty in bare test runtimes, where guard sync is skipped.
+	DataDir string
 
 	studentID      string
 	studentNo      string
@@ -143,15 +147,17 @@ func NewRuntimeWithTrust(channel, studentID, studentNo, teacherAddr, recvDir str
 	})
 
 	app := student.New(student.Options{
-		Version:           version,
-		StudentID:         studentID,
-		StudentNo:         studentNo,
-		MachineName:       host,
-		Channel:           channel,
-		ExitPasswordPath:  filepath.Join(apppaths.Resolve("").DataDir, "student-exit-password.sha256"),
-		ChannelPath:       filepath.Join(apppaths.Resolve("").DataDir, "student-channel-id"),
-		NetworkConfigPath: filepath.Join(apppaths.Resolve("").DataDir, "student-network.json"),
-		Trust:             trust,
+		Version:                version,
+		StudentID:              studentID,
+		StudentNo:              studentNo,
+		MachineName:            host,
+		Channel:                channel,
+		ExitPasswordPath:       filepath.Join(apppaths.Resolve("").DataDir, "student-exit-password.sha256"),
+		ExitPasswordSecurePath: exitpass.SecurePath(),
+		ChannelPath:            filepath.Join(apppaths.Resolve("").DataDir, "student-channel-id"),
+		NetworkConfigPath:      filepath.Join(apppaths.Resolve("").DataDir, "student-network.json"),
+		Trust:                  trust,
+		FocusGuard:             control.NewFocusGuard(),
 		OnNetworkConfigComplete: func(cfg transport.NetworkConfig) {
 			tr.SetNetworkConfig(cfg)
 			if runtimeRef != nil {
@@ -185,11 +191,28 @@ func NewRuntimeWithTrust(channel, studentID, studentNo, teacherAddr, recvDir str
 		}
 	})
 	ctrl.Lock().SetOnStateChange(func(st control.LockState) {
-		// Keep the lock UI in sync when the controller unlocks on its own
-		// (teacher heartbeat timeout).
-		if !st.Locked && st.UnlockReason == control.UnlockReasonDisconnectTimeout {
-			app.SetLocked(false, "")
+		// Keep the lock UI in sync with lock state changes made by the control
+		// layer itself. This callback runs while the controller holds its lock,
+		// so it must only update UI state (never call back into the controller).
+		if st.Locked {
+			if st.LockReason == control.LockReasonDisconnect {
+				app.ApplyControllerLock(true, st.Message, true)
+				app.SetStatusNote("与教师机的连接已断开，屏幕已锁定")
+			}
+			return
+		}
+		switch st.UnlockReason {
+		case control.UnlockReasonDisconnectTimeout:
+			app.ApplyControllerLock(false, "", false)
 			app.SetStatusNote("与教师端失去连接，屏幕已自动解锁")
+		case control.UnlockReasonConnectionRestored:
+			app.ApplyControllerLock(false, "", false)
+			app.SetStatusNote("已恢复与教师机的连接，屏幕已解锁")
+		case control.UnlockReasonDisconnectLockDisabled:
+			app.ApplyControllerLock(false, "", false)
+			app.SetStatusNote("教师已关闭断线锁屏，屏幕已解锁")
+		case control.UnlockReasonEmergencyPassword:
+			app.ApplyControllerLock(false, "", false)
 		}
 	})
 
@@ -202,6 +225,7 @@ func NewRuntimeWithTrust(channel, studentID, studentNo, teacherAddr, recvDir str
 		Files:         ft,
 		Exam:          ex,
 		Remote:        remote,
+		DataDir:       apppaths.Resolve("").DataDir,
 		studentID:     studentID,
 		studentNo:     studentNo,
 		machineName:   host,

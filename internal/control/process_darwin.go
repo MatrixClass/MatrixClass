@@ -37,6 +37,7 @@ func (p *darwinProcessInspector) ListProcesses() ([]ProcessInfo, error) {
 	type candidate struct {
 		pid  uint32
 		name string
+		path string
 	}
 	var candidates []candidate
 	parents := make(map[uint32]uint32)
@@ -53,7 +54,7 @@ func (p *darwinProcessInspector) ListProcesses() ([]ProcessInfo, error) {
 		if name == "" || name == "." || name == "/" {
 			continue
 		}
-		candidates = append(candidates, candidate{pid: pid, name: strings.TrimSuffix(name, ".app")})
+		candidates = append(candidates, candidate{pid: pid, name: strings.TrimSuffix(name, ".app"), path: path})
 	}
 	self := p.selfPID
 	if self == 0 {
@@ -65,7 +66,7 @@ func (p *darwinProcessInspector) ListProcesses() ([]ProcessInfo, error) {
 		if lineage[c.pid] {
 			continue
 		}
-		processes = append(processes, ProcessInfo{PID: c.pid, Name: c.name})
+		processes = append(processes, ProcessInfo{PID: c.pid, Name: c.name, Path: c.path})
 	}
 	return processes, nil
 }

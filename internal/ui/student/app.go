@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"nexlab/internal/core"
+	"nexlab/internal/exitpass"
 	"nexlab/internal/transport"
 	"nexlab/internal/ui/theme"
 	"nexlab/internal/updates"
@@ -35,14 +36,18 @@ type Options struct {
 	Channel                 string
 	Dark                    bool
 	ExitPasswordPath        string
+	ExitPasswordSecurePath  string
 	ChannelPath             string
 	InitialSetup            bool
 	OnSetupComplete         func(string)
 	NetworkConfigPath       string
 	OnNetworkConfigComplete func(transport.NetworkConfig)
 	// Trust stores the pinned teacher fingerprint; nil hides the setting.
-	Trust    *transport.FileTrust
-	Services Services
+	Trust *transport.FileTrust
+	// FocusGuard swallows Alt+Tab style shortcuts during a forced full-screen
+	// broadcast; nil means the shortcuts are left alone.
+	FocusGuard FocusGuard
+	Services   Services
 }
 
 const (
@@ -88,10 +93,14 @@ type App struct {
 	remoteControlled    bool
 	monitoringActive    bool
 	screenLocked        bool
+	disconnectLocked    bool
 	lockMessage         string
 	unlockPassInput     string
 	unlockStatus        string
 	unlockRevealed      bool
+	unlockPromptOpen    bool
+	unlockFailCount     int
+	unlockBlockedUntil  time.Time
 	lockTapCount        int
 	lockTapAt           time.Time
 	checkInNo           string
@@ -113,6 +122,7 @@ type App struct {
 	updateDraft         updates.Source
 	updateVersion       string
 	exitPasswordPath    string
+	exitPasswordStore   *exitpass.Store
 	channelPath         string
 	exitPasswordHash    string
 	exitPasswordInput   string
@@ -145,26 +155,41 @@ type App struct {
 	lastWinCollapsed bool
 	lastWinBcastWin  bool
 	lastWinDocked    bool
+	lastWinForce     bool
 	winSyncedOnce    bool
 
-	videoBitmap      *ui.Bitmap
-	broadcastActive  bool
-	theatrePlayer    *ui.VideoPlayer
-	theatreMedia     string
-	theatreStreamURL string
-	theatrePlaying   bool
-	theatreError     string
-	theatreStarted   time.Time
-	theatrePending   *core.TheatreState
-	lastFrameAt      time.Time
-	pendingFrame     *core.VideoFrame
-	frameScheduled   atomic.Bool
+	videoBitmap       *ui.Bitmap
+	screenBitmaps     map[int]*ui.Bitmap
+	screenWins        map[int]*mygo.Window
+	broadcastScreens  []int
+	broadcastForce    bool
+	focusGuard        FocusGuard
+	focusGuardActive  bool
+	broadcastActive   bool
+	theatrePlayer     *ui.VideoPlayer
+	theatreMedia      string
+	theatreStreamURL  string
+	theatrePlaying    bool
+	theatreError      string
+	theatreStarted    time.Time
+	theatrePending    *core.TheatreState
+	lastFrameAt       time.Time
+	broadcastHealth   core.BroadcastHealth
+	broadcastWatchSeq uint64
+	pendingFrame      *core.VideoFrame
+	frameScheduled    atomic.Bool
 
-	activePaper   *core.ExamPaper
-	examAnswers   map[string]string
-	lastChatCount int
-	examResult    *core.ExamSubmission
-	recentNotices []string
+	activePaper       *core.ExamPaper
+	examAnswers       map[string]string
+	lastChatCount     int
+	examResult        *core.ExamSubmission
+	examGraded        bool
+	examReopened      bool
+	examSubmitting    bool
+	examDeadline      time.Time
+	examDeadlinePaper string
+	examTimer         *time.Timer
+	recentNotices     []string
 
 	toastSender  string
 	toastText    string
@@ -193,9 +218,11 @@ func New(opts Options) *App {
 		channel:           opts.Channel,
 		dark:              opts.Dark,
 		exitPasswordPath:  opts.ExitPasswordPath,
+		exitPasswordStore: exitpass.New(opts.ExitPasswordSecurePath, opts.ExitPasswordPath),
 		updateVersion:     opts.Version,
 		updateChecker:     &updates.Checker{},
 		channelPath:       opts.ChannelPath,
+		focusGuard:        opts.FocusGuard,
 		onSetupComplete:   opts.OnSetupComplete,
 		networkConfigPath: opts.NetworkConfigPath,
 		networkConfig:     transport.DefaultNetworkConfig(),
@@ -218,6 +245,7 @@ func New(opts Options) *App {
 	}
 	app.loadNetworkConfig()
 	app.loadUpdateSource()
+	_ = app.exitPasswordStore.MigrateLegacy()
 	app.exitPasswordHash = app.loadExitPasswordHash()
 	if configured := app.loadChannel(); configured != "" {
 		app.channel = configured
@@ -267,6 +295,8 @@ func (a *App) Close() error {
 	homeworkWin := a.homeworkSubmitWin
 	exitWin := a.exitPasswordWin
 	settingsWin := a.settingsWin
+	screenWins := a.screenWins
+	a.screenWins = nil
 	a.toastWin = nil
 	a.connectionNoticeWin = nil
 	a.fileReceiveWin = nil
@@ -286,6 +316,12 @@ func (a *App) Close() error {
 			w.Destroy()
 		}
 	}
+	for _, w := range screenWins {
+		if w != nil {
+			w.Destroy()
+		}
+	}
+	a.setFocusGuard(false)
 	if settingsWin != nil {
 		settingsWin.Destroy()
 	}
@@ -418,6 +454,14 @@ func (a *App) OpenMode(m int) {
 	a.mode = m
 	if m == ModeExam {
 		a.loadActivePaper()
+		if a.activePaper != nil && a.examDeadlinePaper != a.activePaper.ID {
+			a.examDeadlinePaper = a.activePaper.ID
+			a.examDeadline = time.Time{}
+			if a.activePaper.DurationSec > 0 {
+				a.examDeadline = time.Now().Add(time.Duration(a.activePaper.DurationSec) * time.Second)
+			}
+			a.scheduleExamDeadlineLocked(a.activePaper.ID)
+		}
 	} else if m == ModeCheckIn {
 		a.checkInSubmitted = false
 	}
@@ -491,15 +535,17 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 	collapsed := a.barCollapsed
 	bcastWin := a.broadcastWindow
 	docked := a.barDocked
+	forced := a.broadcastForce && (mode == ModeBroadcast || mode == ModeTheatre)
 	firstSync := !a.winSyncedOnce
 	prevMode := a.lastWinMode
-	changed := firstSync || a.lastWinMode != mode || a.lastWinCollapsed != collapsed || a.lastWinBcastWin != bcastWin || a.lastWinDocked != docked
+	changed := firstSync || a.lastWinMode != mode || a.lastWinCollapsed != collapsed || a.lastWinBcastWin != bcastWin || a.lastWinDocked != docked || a.lastWinForce != forced
 	if changed {
 		a.winSyncedOnce = true
 		a.lastWinMode = mode
 		a.lastWinCollapsed = collapsed
 		a.lastWinBcastWin = bcastWin
 		a.lastWinDocked = docked
+		a.lastWinForce = forced
 	}
 	a.mu.Unlock()
 
@@ -519,8 +565,25 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 			w.SetFullScreen(true)
 			w.Focus()
 		case ModeBroadcast:
-			w.SetClosable(true)
+			w.SetClosable(!forced)
 			w.SetAlwaysOnTop(true)
+			if forced {
+				// Forced full screen: no title bar, no close box, no shrinking.
+				// The teacher ends the broadcast; the student cannot.
+				w.SetResizable(false)
+				a.mu.Lock()
+				mainIdx := a.mainScreenIndexLocked()
+				a.mu.Unlock()
+				if mainIdx != 0 {
+					// Teacher broadcast secondary displays only; move this window
+					// onto the first covered display before going full screen.
+					if d := displayForScreenIndex(mainIdx); d.Bounds.Width > 0 {
+						w.SetPosition(d.Bounds.X, d.Bounds.Y)
+					}
+				}
+				w.SetFullScreen(true)
+				break
+			}
 			if bcastWin {
 				w.SetFullScreen(false)
 				w.SetResizable(resizable)
@@ -532,7 +595,7 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 			}
 		case ModeTheatre:
 			w.SetFullScreen(!bcastWin)
-			w.SetClosable(true)
+			w.SetClosable(!forced)
 			w.SetAlwaysOnTop(true)
 			w.SetResizable(resizable)
 			w.SetMinimumSize(480, 320)

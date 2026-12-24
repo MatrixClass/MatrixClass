@@ -4,7 +4,8 @@
 .DESCRIPTION
   Produces, for each architecture, under dist/windows:
     matrixclass-teacher-windows-<arch>.exe, matrixclass-student-windows-<arch>.exe
-    matrixclass-windows-<arch>.zip (matrixclass-teacher.exe, matrixclass-student.exe, README.md)
+    matrixclass-windows-<arch>.zip (matrixclass-teacher.exe, matrixclass-student.exe,
+    README.md)
   Binaries are linked with -H windowsgui (no console window), -trimpath, -s -w
   and -X main.version=<Version>.
 .EXAMPLE

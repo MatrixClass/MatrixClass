@@ -20,14 +20,16 @@
 
 执行 `uninstall.sh` 卸载前会启动学生端密码验证；验证失败或取消都会中止卸载。直接删除文件或使用管理员权限绕过卸载脚本不属于受保护的卸载流程。
 
-`INSTALL_SYSTEMD=1` 时会安装 `matrixclass-teacher.service` 和 `matrixclass-student.service` 到用户 systemd 目录，但不会自动启用。模板中的 `%h/.local/bin/...` 适用于将程序放在用户目录的场景；系统级 `/opt` 安装请通过桌面启动项或自行调整 `ExecStart`。
+`INSTALL_SYSTEMD=1` 时会安装 `matrixclass-teacher.service` 和 `matrixclass-student.service` 到用户 systemd 目录，但不会自动启用。模板中的 `%h/.local/bin/...` 适用于将程序放在用户目录的场景；系统级 `/opt` 安装请通过桌面启动项、系统级学生端服务或自行调整 `ExecStart`。
+
+以 root 运行 `INSTALL_SYSTEMD=1 ./install.sh`（且使用默认的 `/opt/matrixclass`）时，还会把 `matrixclass-student-system.service` 安装为 `/etc/systemd/system/matrixclass-student.service` 并 `enable` + 启动；`uninstall.sh` 会停用并删除它。
 
 发行版包：在 Linux 主机执行 `scripts/build-linux-distro-packages.sh dist/linux amd64`。存在 `dpkg-deb` 时生成 `.deb`，存在 `rpmbuild` 时生成 `.rpm`；工具缺失会清晰跳过，不代表安装包已经生成。Windows PowerShell 脚本仅在检测到 WSL 时调用上述脚本。
 
 发行版包按角色拆分：
 
 - `matrixclass-teacher`：只包含教师端，安装到教师机。
-- `matrixclass-student`：只包含学生端，安装到学生机。安装后会在已登录的桌面会话中立即启动，并写入 `/etc/xdg/autostart` 实现登录自启；卸载前通过 `matrixclass-student-helper verify` 调用学生端退出密码验证，失败则中止卸载；升级不需要密码。
+- `matrixclass-student`：只包含学生端，安装到学生机。安装后会在已登录的桌面会话中立即启动，并写入 `/etc/xdg/autostart` 实现登录自启；同时安装系统级 systemd 服务 `matrixclass-student.service`（`/lib/systemd/system` 或 `%{_prefix}/lib/systemd/system`），`enable` 并立即启动：开机即起、不依赖桌面登录，由 `/opt/matrixclass/matrixclass-student-helper supervise` 每 2 秒检查真实用户的图形会话（跳过登录界面 greeter 和锁屏会话），学生端缺失或被结束/崩溃就重新拉起。卸载前通过 `matrixclass-student-helper verify` 调用学生端退出密码验证，失败则中止卸载；升级不需要密码（升级时先停服务和学生端，装完再重启服务）。
 
 文件名：`matrixclass-<role>_<version>_<debarch>.deb`、`matrixclass-<role>-<version>-1.<rpmarch>.rpm`。两个包都声明替代旧的合并包 `matrixclass`。
 

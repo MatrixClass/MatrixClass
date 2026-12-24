@@ -1001,6 +1001,13 @@ func (s *Service) receiveOffer(ctx context.Context, stream io.ReadWriter, offer 
 	if offer.TotalBytes < 0 {
 		return nil, ErrInvalidChunkOffset
 	}
+	// Homework submissions must never overwrite an existing file with
+	// different content (for example a second upload with the same name).
+	// Identical content is still treated as a full-resume hit so retries stay
+	// idempotent. Teacher file distribution keeps its update-in-place behavior.
+	if dir == core.TransferSubmit {
+		destPath = uniqueReceivePath(destPath, offer.TotalBytes, offer.SHA256)
+	}
 	task := s.newTask(dir, offer.FileName, destPath, offer.RemotePath, offer.TotalBytes, offer.SHA256, offer.StudentID, offer.AutoOpen)
 	// Bind the receive task so CancelTask (or parent cancellation) interrupts
 	// blocked stream reads by closing the stream.
@@ -1257,6 +1264,34 @@ func closeStreamOnCancel(ctx context.Context, stream any) func() {
 	}
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	return func() { stop() }
+}
+
+// uniqueReceivePath returns path when no file exists there, the same path when
+// an existing regular file already has the offered size and SHA-256 (so the
+// caller can skip the transfer), or the first free "name (N).ext" variant when
+// the name is taken by different content.
+func uniqueReceivePath(path string, size int64, sha256Hex string) string {
+	ext := filepath.Ext(path)
+	stem := strings.TrimSuffix(path, ext)
+	for n := 1; ; n++ {
+		candidate := path
+		if n > 1 {
+			candidate = fmt.Sprintf("%s (%d)%s", stem, n, ext)
+		}
+		info, err := os.Stat(candidate)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return candidate
+			}
+			// Let the caller surface permission and other stat errors.
+			return candidate
+		}
+		if info.Mode().IsRegular() && sha256Hex != "" && info.Size() == size {
+			if existingSize, existingHash, err := inspectFileSHA256(candidate); err == nil && existingSize == size && strings.EqualFold(existingHash, sha256Hex) {
+				return candidate
+			}
+		}
+	}
 }
 
 func replaceFile(src, dst string) error {

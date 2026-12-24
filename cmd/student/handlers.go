@@ -3,13 +3,16 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net"
 	"net/url"
 	"time"
 
+	"nexlab/internal/control"
 	"nexlab/internal/core"
+	"nexlab/internal/guard"
 	"nexlab/internal/protocol"
 	"nexlab/internal/remoteexec"
 	"nexlab/internal/transport"
@@ -69,6 +72,34 @@ func (rt *Runtime) applyClassroomPolicy(rule core.PolicyRule) core.PolicyResult 
 	if err := rt.Control.ApplyPolicy(rule); err != nil {
 		return core.PolicyResult{Status: "failed"}
 	}
+	rt.syncGuardConfig(rule)
+	// Per-student "禁止上网" from the teacher's context menu: the filter proxy
+	// refuses every domain, and on Windows the system proxy is pointed at it
+	// so browsers cannot bypass by ignoring the class rule.
+	if rule.BlockInternet {
+		if _, err := rt.Control.StartDomainProxy(core.ClassroomProxyAddr); err != nil {
+			return core.PolicyResult{Status: "proxy_unavailable"}
+		}
+		err := control.SetBlockProxy(rt.DataDir, core.ClassroomProxyAddr)
+		switch {
+		case err == nil:
+			return core.PolicyResult{Status: "blocked"}
+		case errors.Is(err, control.ErrProxyControlUnsupported):
+			// Only the local proxy is active (non-Windows); the teacher UI
+			// reports "已禁网（仅代理）" instead of claiming the machine is
+			// offline.
+			return core.PolicyResult{Status: "blocked_proxy"}
+		default:
+			log.Printf("block internet: set system proxy: %v", err)
+			return core.PolicyResult{Status: "failed"}
+		}
+	}
+	if control.BlockProxyActive(rt.DataDir) {
+		if err := control.RestoreBlockProxy(rt.DataDir); err != nil {
+			log.Printf("block internet: restore system proxy: %v", err)
+			return core.PolicyResult{Status: "failed"}
+		}
+	}
 	if rule.Mode != "off" && (len(rule.BlockedDomains) > 0 || rule.Mode == "whitelist" && len(rule.AllowedDomains) > 0) {
 		if _, err := rt.Control.StartDomainProxy(core.ClassroomProxyAddr); err != nil {
 			return core.PolicyResult{Status: "proxy_unavailable"}
@@ -76,6 +107,22 @@ func (rt *Runtime) applyClassroomPolicy(rule core.PolicyRule) core.PolicyResult 
 		return core.PolicyResult{Status: "proxy"}
 	}
 	return core.PolicyResult{Status: "ok"}
+}
+
+// syncGuardConfig 把教师下发的守护选项写入 guard/config.json，供
+// 学生端内嵌看门狗（matrixclass-student -watchdog / -service run）判定
+// 重启策略时读取（运行中也会重新读取该文件）。
+// 其它本机已配置的字段（如 reboot_on_give_up）原样保留。
+func (rt *Runtime) syncGuardConfig(rule core.PolicyRule) {
+	if rt.DataDir == "" {
+		return
+	}
+	path := guard.DefaultConfigPath(rt.DataDir)
+	cfg := guard.LoadFileConfig(path)
+	cfg.RestartOnGiveUp = rule.RestartOnGiveUp
+	if err := guard.SaveFileConfig(path, cfg); err != nil {
+		log.Printf("guard config: %v", err)
+	}
 }
 
 func (rt *Runtime) wireHandlers() {
@@ -133,9 +180,14 @@ func (rt *Runtime) wireHandlers() {
 		case protocol.MsgBroadcastStart:
 			var cfg core.BroadcastConfig
 			_ = json.Unmarshal(env.Payload, &cfg)
-			rt.App.StartBroadcast(cfg.Mode == core.BroadcastWindowed)
+			rt.App.StartBroadcastWithConfig(cfg)
 		case protocol.MsgBroadcastStop:
 			rt.App.StopBroadcast()
+		case protocol.MsgBroadcastStatus:
+			var h core.BroadcastHealth
+			if json.Unmarshal(env.Payload, &h) == nil {
+				rt.App.SetBroadcastHealth(h)
+			}
 		case protocol.MsgVoiceControl:
 			var req struct {
 				Enabled bool `json:"enabled"`
@@ -267,7 +319,23 @@ func (rt *Runtime) wireHandlers() {
 			var paper core.ExamPaper
 			if err := json.Unmarshal(env.Payload, &paper); err == nil {
 				rt.Exam.PublishPaper(paper)
-				rt.App.OpenMode(student.ModeExam)
+				if active := rt.Exam.GetActivePaper(); active != nil {
+					rt.App.HandleExamPublished(*active)
+				} else {
+					rt.App.OpenMode(student.ModeExam)
+				}
+			}
+		case protocol.MsgExamResult:
+			var result core.ExamSubmission
+			if err := json.Unmarshal(env.Payload, &result); err == nil {
+				rt.App.HandleExamResult(result)
+			}
+		case protocol.MsgExamReopen:
+			var req struct {
+				PaperID string `json:"paper_id"`
+			}
+			if err := json.Unmarshal(env.Payload, &req); err == nil {
+				rt.App.ReopenExam(req.PaperID)
 			}
 		case protocol.MsgHomeworkCollectStart:
 			rt.App.OpenHomeworkSubmitWindow()

@@ -45,13 +45,15 @@ VIAddVersionKey "ProductVersion" "${APP_VERSION}"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
 Function un.onInit
-  IfFileExists "$INSTDIR\matrixclass-student.exe" 0 done
+  IfFileExists "$INSTDIR\matrixclass-student.exe" 0 verify_failed
+  ClearErrors
   ExecWait '"$INSTDIR\matrixclass-student.exe" --verify-uninstall' $0
-  ${If} $0 != 0
-    MessageBox MB_ICONSTOP|MB_OK "学生端退出密码验证失败，已取消卸载。"
-    Abort
-  ${EndIf}
-done:
+  IfErrors verify_failed
+  StrCmp $0 "0" verify_ok
+verify_failed:
+  MessageBox MB_ICONSTOP|MB_OK "学生端退出密码验证失败或校验程序缺失，已取消卸载。"
+  Abort
+verify_ok:
 FunctionEnd
 
 Section "MatrixClass ${APP_ARCH}"

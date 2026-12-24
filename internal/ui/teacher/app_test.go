@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -139,6 +140,10 @@ func TestTeacherConsoleViewsAndTabs(t *testing.T) {
 	tester.Frame()
 	if !app.Broadcasting() {
 		t.Fatalf("expected broadcasting=true after clicking toolbar toggle")
+	}
+	deadline := time.Now().Add(time.Second)
+	for len(tr.Broadcasts()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
 	}
 	if len(tr.Broadcasts()) == 0 {
 		t.Fatalf("expected broadcast control envelope to be sent")
@@ -1369,5 +1374,327 @@ func TestTeacherUpdatePreference(t *testing.T) {
 	defer reopened.Close()
 	if reopened.autoCheck || reopened.updatePrefix != "https://gh-proxy.com/" {
 		t.Fatal("update preferences lost")
+	}
+}
+
+func TestBroadcastHealthTransitionsNotifyStudents(t *testing.T) {
+	app, tr, _, _ := newTestTeacherApp()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := app.Start(ctx); err != nil {
+		t.Fatalf("start app: %v", err)
+	}
+	defer app.Close()
+	app.ToggleBroadcast()
+	if h := app.BroadcastHealth(); !h.Active || !h.Healthy || h.Message != "等待首帧" {
+		t.Fatalf("unexpected initial broadcast health: %+v", h)
+	}
+
+	app.ReportBroadcastHealth(core.BroadcastHealth{Active: true, Healthy: false, Message: "屏幕采集失败：test"})
+	if h := app.BroadcastHealth(); h.Healthy || h.Message != "屏幕采集失败：test" {
+		t.Fatalf("unhealthy report was not recorded: %+v", h)
+	}
+	if !strings.Contains(app.statusNote, "屏幕广播异常") {
+		t.Fatalf("expected visible failure status note, got %q", app.statusNote)
+	}
+	countStatus := func() int {
+		n := 0
+		for _, env := range tr.Broadcasts() {
+			if env.Type == protocol.MsgBroadcastStatus {
+				n++
+			}
+		}
+		return n
+	}
+	deadline := time.Now().Add(time.Second)
+	for countStatus() != 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := countStatus(); got != 1 {
+		t.Fatalf("expected one status envelope for the failure, got %d", got)
+	}
+	// Repeating the same failure must not spam the control queue.
+	app.ReportBroadcastHealth(core.BroadcastHealth{Active: true, Healthy: false, Message: "屏幕采集失败：test"})
+	if got := countStatus(); got != 1 {
+		t.Fatalf("duplicate failure re-sent status: got %d", got)
+	}
+
+	app.ReportBroadcastHealth(core.BroadcastHealth{Active: true, Healthy: true, Message: "屏幕广播正常"})
+	if h := app.BroadcastHealth(); !h.Healthy {
+		t.Fatalf("recovery not recorded: %+v", h)
+	}
+	if !strings.Contains(app.statusNote, "恢复正常") {
+		t.Fatalf("expected recovery status note, got %q", app.statusNote)
+	}
+	deadline = time.Now().Add(time.Second)
+	for countStatus() != 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := countStatus(); got != 2 {
+		t.Fatalf("expected recovery status envelope, got %d total", got)
+	}
+	var last core.BroadcastHealth
+	bs := tr.Broadcasts()
+	for i := len(bs) - 1; i >= 0; i-- {
+		if bs[i].Type == protocol.MsgBroadcastStatus {
+			if err := json.Unmarshal(bs[i].Payload, &last); err != nil {
+				t.Fatalf("decode status payload: %v", err)
+			}
+			break
+		}
+	}
+	if !last.Active || !last.Healthy {
+		t.Fatalf("unexpected recovery payload: %+v", last)
+	}
+
+	app.ToggleBroadcast()
+	// A late report from the sender after stopping must be ignored.
+	app.ReportBroadcastHealth(core.BroadcastHealth{Active: true, Healthy: false, Message: "late failure"})
+	if h := app.BroadcastHealth(); h.Active || h.Healthy || h.Message != "" {
+		t.Fatalf("late report revived stopped broadcast health: %+v", h)
+	}
+}
+
+func TestDisconnectLockPolicyOptInAndRevoke(t *testing.T) {
+	app, tr, _, ctrl := newTestTeacherApp()
+	tester := ui.NewTester(app.View, 1280, 820)
+	tester.Frame()
+	if err := tester.Click("管控策略"); err != nil {
+		t.Fatalf("open policy editor: %v", err)
+	}
+	tester.Frame()
+	// Default is off: applying the policy must not turn it on.
+	if err := tester.Click("下发管控策略"); err != nil {
+		t.Fatalf("apply policy: %v", err)
+	}
+	tester.Frame()
+	if sent := lastSentPolicy(t, tr, 1); sent.LockOnDisconnect || sent.LockOnDisconnectAfter != 0 {
+		t.Fatalf("disconnect lock must default to off: %+v", sent)
+	}
+
+	if err := tester.Click("管控策略"); err != nil {
+		t.Fatalf("reopen policy editor: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("断线锁屏（失联超时后锁定学生屏幕，恢复自动解锁）"); err != nil {
+		t.Fatalf("toggle disconnect lock checkbox: %v", err)
+	}
+	tester.Frame()
+	if !app.lockOnDisconnect {
+		t.Fatal("disconnect lock checkbox did not toggle")
+	}
+	app.lockOnDisconnectTimeout = "25"
+	if err := tester.Click("下发管控策略"); err != nil {
+		t.Fatalf("apply policy with disconnect lock: %v", err)
+	}
+	tester.Frame()
+	sent := lastSentPolicy(t, tr, 2)
+	if !sent.LockOnDisconnect || sent.LockOnDisconnectAfter != 25 {
+		t.Fatalf("disconnect lock not sent: %+v", sent)
+	}
+	// Registration snapshots carry the option to reconnecting students.
+	_, snapshot := app.PolicyForRegistration("stu-late")
+	if !snapshot.LockOnDisconnect || snapshot.LockOnDisconnectAfter != 25 {
+		t.Fatalf("registration snapshot lost disconnect lock: %+v", snapshot)
+	}
+
+	// Timeout input is clamped into the supported range.
+	app.lockOnDisconnectTimeout = "9999"
+	app.ApplyClassroomPolicy()
+	if sent := lastSentPolicy(t, tr, 3); sent.LockOnDisconnectAfter != 600 {
+		t.Fatalf("timeout not clamped to 600s: %+v", sent)
+	}
+	app.lockOnDisconnectTimeout = "abc"
+	app.ApplyClassroomPolicy()
+	if sent := lastSentPolicy(t, tr, 4); sent.LockOnDisconnectAfter != 10 {
+		t.Fatalf("invalid timeout must fall back to 10s: %+v", sent)
+	}
+
+	app.RevokeClassroomPolicy()
+	if revoked := lastSentPolicy(t, tr, 5); revoked.Mode != "off" || revoked.LockOnDisconnect {
+		t.Fatalf("revoke must disable disconnect lock: %+v", revoked)
+	}
+	assertNoLocalPolicy(t, ctrl)
+}
+
+func TestDisconnectLockPolicyPersistsAcrossRestart(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "teacher.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	app := New(Options{Store: db})
+	defer app.Close()
+	app.lockOnDisconnect = true
+	app.lockOnDisconnectTimeout = "30"
+	if err := app.savePersistedSettings(); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+	reopened := New(Options{Store: db})
+	defer reopened.Close()
+	if !reopened.lockOnDisconnect || reopened.disconnectLockTimeoutSeconds() != 30 {
+		t.Fatalf("disconnect lock settings lost: %v / %d", reopened.lockOnDisconnect, reopened.disconnectLockTimeoutSeconds())
+	}
+}
+
+func TestDisconnectLockPolicyOffByDefaultInStore(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "teacher.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cfg, ok, err := db.LoadSettings()
+	if err != nil || ok {
+		t.Fatalf("fresh store should have no settings row: ok=%v err=%v", ok, err)
+	}
+	if cfg.LockOnDisconnect {
+		t.Fatal("disconnect lock must default to off")
+	}
+	app := New(Options{Store: db})
+	defer app.Close()
+	if app.lockOnDisconnect || app.disconnectLockTimeoutSeconds() != 10 {
+		t.Fatalf("teacher app defaults wrong: %v / %d", app.lockOnDisconnect, app.disconnectLockTimeoutSeconds())
+	}
+}
+
+// lastPolicyFor returns the most recent MsgPolicySync envelope that applies
+// to studentID (either broadcast or explicitly targeted at it).
+func lastPolicyFor(t *testing.T, tr *demo.Transport, id string) (core.PolicyRule, protocol.Envelope) {
+	t.Helper()
+	for i := len(tr.Broadcasts()) - 1; i >= 0; i-- {
+		env := tr.Broadcasts()[i]
+		if env.Type != protocol.MsgPolicySync {
+			continue
+		}
+		if len(env.TargetIDs) > 0 {
+			hit := false
+			for _, target := range env.TargetIDs {
+				if target == id {
+					hit = true
+					break
+				}
+			}
+			if !hit {
+				continue
+			}
+		}
+		var rule core.PolicyRule
+		if err := json.Unmarshal(env.Payload, &rule); err != nil {
+			t.Fatalf("decode policy payload: %v", err)
+		}
+		return rule, env
+	}
+	t.Fatalf("no MsgPolicySync envelope applies to %s", id)
+	return core.PolicyRule{}, protocol.Envelope{}
+}
+
+// Per-student "禁止上网" from the context menu must ride on top of the class
+// policy: only the blocked student's rule carries BlockInternet, reconnects
+// replay the flag, results map to honest labels, and revoking releases it.
+func TestPerStudentInternetBlockFollowsClassPolicy(t *testing.T) {
+	app, tr, cr, _ := newTestTeacherApp()
+	defer app.Close()
+	cr.UpsertStudent(core.StudentInfo{ID: "stu-a", MachineName: "PC-A", Status: core.StatusOnline})
+	cr.UpsertStudent(core.StudentInfo{ID: "stu-b", MachineName: "PC-B", Status: core.StatusOnline})
+
+	waitPolicies := func(n int) {
+		t.Helper()
+		waitForTeacherFileTasks(t, 2*time.Second, func() bool {
+			return countSent(tr, protocol.MsgPolicySync) >= n
+		})
+	}
+
+	app.blockedSitesInput = "example.com"
+	app.ApplyClassroomPolicy()
+	waitPolicies(1)
+	if rule, env := lastPolicyFor(t, tr, "stu-a"); rule.BlockInternet || len(env.TargetIDs) != 0 || len(rule.BlockedDomains) != 1 {
+		t.Fatalf("base policy must go to everyone without block: rule=%+v targets=%v", rule, env.TargetIDs)
+	}
+
+	// 只禁止 stu-b：基础规则只发给 stu-a，stu-b 只收到带 BlockInternet 的规则。
+	app.setInternetBlockTargets(true, []string{"stu-b"})
+	waitPolicies(3)
+	if !app.InternetBlockedFor("stu-b") || app.InternetBlockedFor("stu-a") {
+		t.Fatalf("unexpected block flags: a=%v b=%v", app.InternetBlockedFor("stu-a"), app.InternetBlockedFor("stu-b"))
+	}
+	blockedRule, blockedEnv := lastPolicyFor(t, tr, "stu-b")
+	if !blockedRule.BlockInternet || len(blockedRule.BlockedDomains) != 1 {
+		t.Fatalf("blocked student must keep class rule plus BlockInternet: %+v", blockedRule)
+	}
+	if len(blockedEnv.TargetIDs) != 1 || blockedEnv.TargetIDs[0] != "stu-b" {
+		t.Fatalf("blocked rule must target only stu-b: %v", blockedEnv.TargetIDs)
+	}
+	otherRule, otherEnv := lastPolicyFor(t, tr, "stu-a")
+	if otherRule.BlockInternet {
+		t.Fatalf("unblocked student must not receive BlockInternet: %+v", otherRule)
+	}
+	hasA, hasB := false, false
+	for _, target := range otherEnv.TargetIDs {
+		if target == "stu-a" {
+			hasA = true
+		}
+		if target == "stu-b" {
+			hasB = true
+		}
+	}
+	if !hasA || hasB {
+		t.Fatalf("base rule in a mixed class must target unblocked students only: %v", otherEnv.TargetIDs)
+	}
+
+	// 重连时按学籍合并禁网状态，且不能把锁屏带回去。
+	_, replay := app.PolicyForRegistration("stu-b")
+	if !replay.BlockInternet || replay.LockScreen || len(replay.BlockedDomains) != 1 {
+		t.Fatalf("reconnect rule lost block flag or leaked lock: %+v", replay)
+	}
+	_, replayA := app.PolicyForRegistration("stu-a")
+	if replayA.BlockInternet {
+		t.Fatalf("unblocked student must not be blocked on reconnect: %+v", replayA)
+	}
+
+	// 回执标签区分真正断网与仅本地代理。
+	app.policyMu.Lock()
+	request := app.policyRequest
+	app.policyMu.Unlock()
+	app.RecordPolicyResult("stu-b", request, core.PolicyResult{Status: "blocked"})
+	if got := app.policyResultLabel("stu-b"); got != "已禁止上网" {
+		t.Fatalf("blocked label = %q", got)
+	}
+	app.RecordPolicyResult("stu-b", request, core.PolicyResult{Status: "blocked_proxy"})
+	if got := app.policyResultLabel("stu-b"); got != "已禁网（仅代理）" {
+		t.Fatalf("proxy-only label = %q", got)
+	}
+	app.RecordPolicyResult("stu-a", request, core.PolicyResult{Status: "ok"})
+	if got := app.policyResultLabel("stu-a"); got != "已执行" {
+		t.Fatalf("unblocked label = %q", got)
+	}
+
+	// 再次下发班级策略时，禁网标记不能丢。
+	app.ApplyClassroomPolicy()
+	waitPolicies(5)
+	if rule, _ := lastPolicyFor(t, tr, "stu-b"); !rule.BlockInternet {
+		t.Fatalf("re-applying class policy dropped the block flag: %+v", rule)
+	}
+
+	// 允许上网：全部恢复时改回全班广播。
+	app.setInternetBlockTargets(false, []string{"stu-b"})
+	waitPolicies(6)
+	allowedRule, allowedEnv := lastPolicyFor(t, tr, "stu-b")
+	if allowedRule.BlockInternet || allowedRule.Mode != "blacklist" || len(allowedRule.BlockedDomains) != 1 {
+		t.Fatalf("allow internet did not restore base rule: %+v", allowedRule)
+	}
+	if len(allowedEnv.TargetIDs) != 0 {
+		t.Fatalf("with nobody blocked the rule should be broadcast: %v", allowedEnv.TargetIDs)
+	}
+
+	// 撤销管控策略同时释放禁网。
+	app.setInternetBlockTargets(true, []string{"stu-b"})
+	waitPolicies(8)
+	app.RevokeClassroomPolicy()
+	waitPolicies(9)
+	if app.InternetBlockedFor("stu-b") {
+		t.Fatal("revoking the class policy must clear per-student internet block")
+	}
+	if revoked, _ := lastPolicyFor(t, tr, "stu-b"); revoked.Mode != "off" || revoked.BlockInternet {
+		t.Fatalf("revoked rule still blocks internet: %+v", revoked)
 	}
 }

@@ -32,6 +32,9 @@ install -m 0755 "$script_dir/matrixclass-teacher-linux-$arch" "$prefix/matrixcla
 install -m 0755 "$script_dir/matrixclass-student-linux-$arch" "$prefix/matrixclass-student"
 install -m 0755 "$prefix/matrixclass-teacher" "$bindir/matrixclass-teacher"
 install -m 0755 "$prefix/matrixclass-student" "$bindir/matrixclass-student"
+if [ -f "$script_dir/matrixclass-student-helper.sh" ]; then
+  install -m 0755 "$script_dir/matrixclass-student-helper.sh" "$prefix/matrixclass-student-helper"
+fi
 install -m 0644 "$script_dir/matrixclass-teacher.desktop" "$desktopdir/matrixclass-teacher.desktop"
 install -m 0644 "$script_dir/matrixclass-student.desktop" "$desktopdir/matrixclass-student.desktop"
 install -m 0644 "$script_dir/matrixclass.svg" "$icondir/matrixclass.svg"
@@ -45,6 +48,18 @@ if [ "${INSTALL_SYSTEMD:-0}" = "1" ] && command -v systemctl >/dev/null 2>&1; th
   install -m 0644 "$script_dir/matrixclass-student.service" "$systemd_user_dir/matrixclass-student.service"
   systemctl --user daemon-reload || true
   echo "User systemd templates installed; services are not enabled automatically."
+
+  # 系统级学生端服务：开机即起（不依赖桌面登录），学生端被结束或崩溃后由
+  # helper supervise 每 2 秒重新拉起。需要 root、默认的 /opt/matrixclass 前缀
+  # 以及运行中的 systemd。
+  if [ "$(id -u)" = 0 ] && [ "$prefix" = "/opt/matrixclass" ] && [ -d /run/systemd/system ] &&
+     [ -f "$script_dir/matrixclass-student-system.service" ]; then
+    install -m 0644 "$script_dir/matrixclass-student-system.service" /etc/systemd/system/matrixclass-student.service
+    systemctl daemon-reload || true
+    systemctl enable matrixclass-student.service >/dev/null 2>&1 || true
+    systemctl restart matrixclass-student.service || true
+    echo "System service matrixclass-student.service enabled (starts at boot)."
+  fi
 fi
 
 if command -v update-desktop-database >/dev/null 2>&1; then
