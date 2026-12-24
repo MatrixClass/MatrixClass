@@ -136,6 +136,10 @@ func (a *App) SetTheatreState(state core.TheatreState) {
 	}
 	a.mu.Unlock()
 	if w == nil {
+		// The registration push can arrive before the window exists.
+		a.mu.Lock()
+		a.theatrePending = &state
+		a.mu.Unlock()
 		return
 	}
 	w.Update(func() {

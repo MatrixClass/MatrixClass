@@ -155,6 +155,7 @@ type App struct {
 	theatrePlaying   bool
 	theatreError     string
 	theatreStarted   time.Time
+	theatrePending   *core.TheatreState
 	lastFrameAt      time.Time
 	pendingFrame     *core.VideoFrame
 	frameScheduled   atomic.Bool
@@ -348,6 +349,13 @@ func (a *App) AttachWindow(w *mygo.Window) {
 		w.Update(func() {
 			a.syncWindowOnMain(w, true, false)
 		})
+		a.mu.Lock()
+		pendingTheatre := a.theatrePending
+		a.theatrePending = nil
+		a.mu.Unlock()
+		if pendingTheatre != nil {
+			a.SetTheatreState(*pendingTheatre)
+		}
 		go a.watchBarHover(watchCtx, w)
 	}
 }

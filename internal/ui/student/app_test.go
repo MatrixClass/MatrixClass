@@ -780,3 +780,14 @@ func TestStudentWindowTaskbarButtonOnlyForWindowedBroadcastAndTheatre(t *testing
 		}
 	}
 }
+
+func TestStudentTheatreStateBeforeWindowIsKept(t *testing.T) {
+	app := newTestStudentApp()
+	app.SetTheatreState(core.TheatreState{Playing: true, Position: 12, StreamURL: "http://127.0.0.1:1/video", SessionStream: true})
+	app.mu.Lock()
+	pending := app.theatrePending
+	app.mu.Unlock()
+	if pending == nil || !pending.Playing || pending.Position != 12 {
+		t.Fatalf("expected the state to wait for the window, got %+v", pending)
+	}
+}
