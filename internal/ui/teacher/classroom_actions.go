@@ -3,6 +3,7 @@ package teacher
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -64,18 +65,32 @@ func (a *App) startTargetedBroadcast(ids []string) {
 }
 
 func (a *App) CurrentBroadcastConfig() core.BroadcastConfig {
+	forceFullscreen := a.broadcastForceFlag.Load()
 	mode := core.BroadcastFullScreen
-	if a.broadcastWindowedFlag.Load() {
+	// 强制全屏优先于窗口模式：学生端收到后铺满整屏，不能缩小成窗口。
+	if a.broadcastWindowedFlag.Load() && !forceFullscreen {
 		mode = core.BroadcastWindowed
 	}
-	return core.BroadcastConfig{
+	cfg := core.BroadcastConfig{
 		Mode:         mode,
 		WithAudio:    true,
 		FPS:          15,
 		Quality:      85,
 		UseMulticast: a.mcastFlag.Load(),
 		SourceID:     a.teacherID,
+		// 强制全屏默认开启：学生端收到广播后铺满屏幕、置顶且不能缩小退出，
+		// 避免学生把广播窗口拖到一边去打游戏。老师可在选屏面板里关掉。
+		ForceFullscreen: forceFullscreen,
 	}
+	// 只有明确选了多块屏才进入多路流；空切片/单主屏保持旧协议，旧版学生端也能收。
+	if screens := a.broadcastScreensFlag.Load(); screens != nil {
+		selected := append([]int(nil), (*screens)...)
+		sort.Ints(selected)
+		if len(selected) > 1 {
+			cfg.Screens = selected
+		}
+	}
+	return cfg
 }
 
 func (a *App) ToggleVoice() {

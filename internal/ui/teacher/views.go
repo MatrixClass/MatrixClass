@@ -39,6 +39,11 @@ func (a *App) buildToolbar(c *ui.Context, pal theme.Palette) {
 			a.toolbarToggle(c, pal, "屏幕广播", theme.IconBroadcast, &a.broadcasting, func() {
 				a.applyBroadcastState()
 			})
+			if len(a.AvailableScreens()) > 1 {
+				a.toolbarButton(c, pal, "选择屏幕", theme.IconMonitor, len(a.BroadcastScreens()) > 1, func() {
+					a.OpenScreenPicker()
+				})
+			}
 			a.toolbarToggle(c, pal, "语音广播", theme.IconVoice, &a.voiceActive, func() {
 				a.applyVoiceState()
 			})
@@ -138,6 +143,9 @@ func (a *App) buildMainWorkspace(c *ui.Context, pal theme.Palette, students []co
 					a.applyBroadcastState()
 				}
 			})
+			if a.broadcastForceFullscreen {
+				ui.Badge(c, "强制全屏").Background(pal.Selection).TextColor(pal.Accent)
+			}
 		})
 
 		switch a.mainTab {

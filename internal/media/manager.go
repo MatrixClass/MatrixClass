@@ -111,6 +111,20 @@ func (m *Manager) screenCapturer(screen int) (*ScreenCapturer, error) {
 	return c, nil
 }
 
+// ScreenFrameChanged reports whether the given display produced a new frame.
+func (m *Manager) ScreenFrameChanged(screen int) bool {
+	if screen <= 0 {
+		return m.capturer.LastFrameChanged()
+	}
+	m.screenMu.Lock()
+	c := m.screenCapturers[screen]
+	m.screenMu.Unlock()
+	if c == nil {
+		return true
+	}
+	return c.LastFrameChanged()
+}
+
 // EncodeScreenFrame encodes one display's frame with that display's own codec.
 func (m *Manager) EncodeScreenFrame(frame *core.VideoFrame, quality int) ([]byte, error) {
 	if frame == nil {

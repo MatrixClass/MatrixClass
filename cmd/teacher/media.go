@@ -99,10 +99,8 @@ func (rt *Runtime) broadcastLoop(ctx context.Context) {
 
 	frameTrigger := make(chan struct{}, 1)
 	var broadcastActive atomic.Bool
+	runner := newBroadcastRunner(rt)
 	go func() {
-		var bcastSeq uint64
-		var lastSentAt time.Time
-		var lastTargets []string
 		var health core.BroadcastHealth
 		nextAttempt := time.Time{}
 		clip := func(err error) string {
@@ -146,6 +144,7 @@ func (rt *Runtime) broadcastLoop(ctx context.Context) {
 				targets, active := rt.App.BroadcastTargets()
 				if !active {
 					broadcastActive.Store(false)
+					runner.markStopped(nil)
 					health = core.BroadcastHealth{}
 					nextAttempt = time.Time{}
 					continue
@@ -159,51 +158,30 @@ func (rt *Runtime) broadcastLoop(ctx context.Context) {
 				if now.Before(nextAttempt) {
 					continue
 				}
-				frame, err := rt.Media.CaptureScreenMax(1920, 1080)
-				if err != nil {
-					// A failed capture must surface as a visible broadcast fault.
-					// Never send a generated test pattern in its place.
-					rt.forceKeyFrame.Store(true)
-					reportUnhealthy("屏幕采集失败：" + clip(err))
-					nextAttempt = now.Add(500 * time.Millisecond)
-					continue
+				cfg := rt.App.CurrentBroadcastConfig()
+				if rt.forceKeyFrame.Swap(false) {
+					runner.requestKeyFrame()
 				}
-				changed := rt.Media.LastFrameChanged()
-				requested := rt.forceKeyFrame.Swap(false)
-				forceKF := !broadcastActive.Swap(true) || requested || !slices.Equal(lastTargets, targets)
-				if !forceKF && !changed && time.Since(lastSentAt) < 2500*time.Millisecond {
-					continue
-				}
-				frame.Seq = bcastSeq + 1
-				frame.KeyFrame = forceKF || !changed || frame.Seq%60 == 0
-				encoded, err := rt.Media.EncodeFrame(frame, rt.App.CurrentBroadcastConfig().Quality)
-				if err != nil {
-					rt.forceKeyFrame.Store(true)
-					reportUnhealthy("屏幕编码失败：" + clip(err))
-					nextAttempt = now.Add(500 * time.Millisecond)
+				stage, sendErr := runner.pump(cfg, targets, now)
+				if sendErr != nil {
+					// A failed capture or send must surface as a visible broadcast
+					// fault. Never send a generated test pattern in its place.
+					reportUnhealthy(clip(sendErr))
+					switch stage {
+					case "capture", "encode":
+						nextAttempt = now.Add(500 * time.Millisecond)
+					default:
+						nextAttempt = now.Add(250 * time.Millisecond)
+					}
 					continue
 				}
 				if current, active := rt.App.BroadcastTargets(); !active || !slices.Equal(targets, current) {
-					rt.forceKeyFrame.Store(true)
-					continue
-				}
-				var sendErr error
-				if len(targets) == 0 {
-					sendErr = rt.Transport.BroadcastMulticast(encoded)
-				} else {
-					sendErr = rt.Transport.SendTargetedFrame(encoded, rt.broadcastSessionIDs(targets))
-				}
-				if sendErr != nil {
-					rt.forceKeyFrame.Store(true)
-					reportUnhealthy("广播发送失败：" + clip(sendErr))
-					nextAttempt = now.Add(250 * time.Millisecond)
+					runner.requestKeyFrame()
 					continue
 				}
 				nextAttempt = time.Time{}
+				broadcastActive.Store(true)
 				reportHealthy()
-				bcastSeq = frame.Seq
-				lastSentAt = time.Now()
-				lastTargets = targets
 			}
 		}
 	}()
@@ -222,6 +200,7 @@ func (rt *Runtime) broadcastLoop(ctx context.Context) {
 				}
 			} else {
 				broadcastActive.Store(false)
+				runner.markStopped(nil)
 			}
 		}
 	}
