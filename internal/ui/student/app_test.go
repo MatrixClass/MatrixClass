@@ -271,6 +271,7 @@ func TestStudentAppStartCloseIsIdempotentAndCancelsHomework(t *testing.T) {
 
 func TestStudentBarCheckInExamAndLockViews(t *testing.T) {
 	app := newTestStudentApp()
+	app.setBarHovered(true)
 	tester := ui.NewTester(app.View, 920, 560)
 	tester.Frame()
 
@@ -645,23 +646,15 @@ func TestStudentFileReceiveWindowAndRetry(t *testing.T) {
 	}
 }
 
-func TestStudentFloatingBarHoverFocusAndDock(t *testing.T) {
+func TestStudentFloatingBarHiddenUntilHover(t *testing.T) {
 	app := newTestStudentApp()
 	tester := ui.NewTester(app.View, 640, 88)
 	tester.Frame()
-	if !tester.HasText("举手") {
-		t.Fatalf("expected expanded floating bar initially")
-	}
-
-	app.mu.Lock()
-	app.barDocked = true
-	app.mu.Unlock()
-	tester.Frame()
 	if tester.HasText("举手") {
-		t.Fatalf("expected docked floating bar to collapse into top handle")
+		t.Fatalf("expected floating bar to start hidden")
 	}
 
-	// Cursor hover wakes up docked bar
+	// Hovering the trigger strip unfolds the bar.
 	app.setBarHovered(true)
 	tester.Frame()
 	if app.barDocked {
@@ -671,23 +664,27 @@ func TestStudentFloatingBarHoverFocusAndDock(t *testing.T) {
 		t.Fatalf("expected expanded floating bar after hover")
 	}
 
-	// Focus also wakes up docked bar
-	app.setBarHovered(false)
-	app.mu.Lock()
-	app.barDocked = true
-	app.mu.Unlock()
-	app.setBarFocused(true)
+	// Staying inside the bar keeps it still.
+	app.setBarHovered(true)
 	tester.Frame()
 	if app.barDocked {
-		t.Fatalf("expected barDocked=false when focused")
+		t.Fatalf("expected bar to stay shown while hovered")
 	}
-	if !tester.HasText("举手") {
-		t.Fatalf("expected expanded floating bar after focus")
+
+	// Leaving folds it back immediately.
+	app.setBarHovered(false)
+	tester.Frame()
+	if !app.barDocked {
+		t.Fatalf("expected barDocked=true after pointer leaves")
+	}
+	if tester.HasText("举手") {
+		t.Fatalf("expected docked trigger strip after pointer leaves")
 	}
 }
 
 func TestStudentSeparateHomeworkAndChatPages(t *testing.T) {
 	app := newTestStudentApp()
+	app.setBarHovered(true)
 	tester := ui.NewTester(app.View, 740, 480)
 	tester.Frame()
 

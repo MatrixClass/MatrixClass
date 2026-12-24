@@ -118,7 +118,7 @@ func main() {
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:         "矩联电子教室 MatrixClass - 学生端",
 			Width:         barW,
-			Height:        92,
+			Height:        10, // folded trigger strip; the bar expands on hover
 			X:             barX,
 			Y:             wa.Y,
 			MinWidth:      560,

@@ -79,9 +79,7 @@ type App struct {
 	mode                int
 	barCollapsed        bool
 	barDocked           bool
-	barHovered          bool
-	barFocused          bool
-	barAutoDockSeq      uint64
+	barWatchCancel      context.CancelFunc
 	handRaised          bool
 	connected           bool
 	connectionReason    string
@@ -203,6 +201,7 @@ func New(opts Options) *App {
 		onNetworkConfig:   opts.OnNetworkConfigComplete,
 		trust:             opts.Trust,
 		mode:              ModeBar,
+		barDocked:         true,
 		broadcastWindow:   true,
 		connected:         true,
 		lockMessage:       "课堂黑屏安静模式：请注意前方黑板或教师讲解。",
@@ -259,6 +258,8 @@ func (a *App) Close() error {
 	}
 	a.lifecycleClosed = true
 	cancel := a.lifecycleCancel
+	barCancel := a.barWatchCancel
+	a.barWatchCancel = nil
 	toast := a.toastWin
 	connectionNotice := a.connectionNoticeWin
 	fileWin := a.fileReceiveWin
@@ -275,6 +276,9 @@ func (a *App) Close() error {
 	a.mu.Unlock()
 	if cancel != nil {
 		cancel()
+	}
+	if barCancel != nil {
+		barCancel()
 	}
 	for _, w := range []*mygo.Window{toast, connectionNotice, fileWin, homeworkWin, exitWin} {
 		if w != nil {
@@ -301,16 +305,23 @@ func (a *App) lifecycleContext() (context.Context, bool) {
 
 // AttachWindow binds the floating/main window.
 func (a *App) AttachWindow(w *mygo.Window) {
+	var watchCtx context.Context
+	var watchCancel context.CancelFunc
 	a.mu.Lock()
 	a.win = w
-	a.barFocused = false
+	if a.barWatchCancel != nil {
+		a.barWatchCancel()
+		a.barWatchCancel = nil
+	}
+	if w != nil {
+		watchCtx, watchCancel = context.WithCancel(context.Background())
+		a.barWatchCancel = watchCancel
+	}
 	a.mu.Unlock()
 	if w != nil {
 		_ = w.SetIcon(theme.AppIconPNG(false))
 		a.positionBarTopCenter(w)
 		w.SetAlwaysOnTop(true)
-		w.OnFocus(func() { a.setBarFocused(true) })
-		w.OnBlur(func() { a.setBarFocused(false) })
 		w.OnClose(func(e *mygo.CloseEvent) {
 			if a.ExitAuthorized() {
 				return
@@ -319,6 +330,7 @@ func (a *App) AttachWindow(w *mygo.Window) {
 			a.RequestExit()
 		})
 		w.OnClosed(func() {
+			watchCancel()
 			a.mu.Lock()
 			tw := a.toastWin
 			a.toastWin = nil
@@ -333,7 +345,10 @@ func (a *App) AttachWindow(w *mygo.Window) {
 		if showConnectionNotice {
 			a.showConnectionNotice()
 		}
-		a.scheduleBarAutoDock()
+		w.Update(func() {
+			a.syncWindowOnMain(w, true, false)
+		})
+		go a.watchBarHover(watchCtx, w)
 	}
 }
 

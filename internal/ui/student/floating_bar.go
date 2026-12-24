@@ -1,6 +1,7 @@
 package student
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -11,6 +12,11 @@ import (
 	"nexlab/internal/ui/theme"
 	"nexlab/internal/updates"
 )
+
+// The bar stays folded to a top trigger strip unless the pointer is over it;
+// a 40 ms cursor poll (the interval CElcFloatBar uses) keeps it shown while
+// the pointer is inside the window and folds it as soon as the pointer leaves.
+const barHoverPollInterval = 40 * time.Millisecond
 
 func (a *App) positionBarTopCenter(w *mygo.Window) {
 	if w == nil {
@@ -25,87 +31,41 @@ func (a *App) positionBarTopCenter(w *mygo.Window) {
 	w.SetPosition(x, wa.Y)
 }
 
-func (a *App) scheduleBarAutoDock() {
-	a.mu.Lock()
-	a.barAutoDockSeq++
-	seq := a.barAutoDockSeq
-	a.mu.Unlock()
-
-	time.AfterFunc(3*time.Second, func() {
-		a.mu.Lock()
-		if a.barAutoDockSeq != seq || a.mode != ModeBar || a.barHovered || a.barFocused || a.barDocked {
-			a.mu.Unlock()
+func (a *App) watchBarHover(ctx context.Context, w *mygo.Window) {
+	tick := time.NewTicker(barHoverPollInterval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
 			return
+		case <-tick.C:
+			a.mu.Lock()
+			mode := a.mode
+			if mode != ModeBar {
+				a.barDocked = true
+			}
+			a.mu.Unlock()
+			if mode != ModeBar || !w.IsVisible() {
+				continue
+			}
+			b := w.Bounds()
+			p := mygo.Screen.CursorScreenPoint()
+			a.setBarHovered(p.X >= b.X && p.X < b.X+b.Width && p.Y >= b.Y && p.Y < b.Y+b.Height)
 		}
-		a.barDocked = true
-		a.mu.Unlock()
-		a.syncWindow()
-		a.Invalidate()
-	})
-}
-
-func (a *App) wakeFloatingBar() {
-	a.mu.Lock()
-	a.barAutoDockSeq++
-	wasDocked := a.barDocked
-	a.barDocked = false
-	a.mu.Unlock()
-	if wasDocked {
-		a.syncWindow()
-		a.Invalidate()
-	}
-}
-
-func (a *App) setBarFocused(focused bool) {
-	a.mu.Lock()
-	if a.barFocused == focused {
-		a.mu.Unlock()
-		return
-	}
-	a.barFocused = focused
-	mode := a.mode
-	hovered := a.barHovered
-	wasDocked := a.barDocked
-	if focused && mode == ModeBar {
-		a.barAutoDockSeq++
-		a.barDocked = false
-	}
-	a.mu.Unlock()
-
-	if focused && mode == ModeBar && wasDocked {
-		a.syncWindow()
-		a.Invalidate()
-		return
-	}
-	if !focused && !hovered && mode == ModeBar {
-		a.scheduleBarAutoDock()
 	}
 }
 
 func (a *App) setBarHovered(hovered bool) {
 	a.mu.Lock()
-	if a.barHovered == hovered {
+	docked := !hovered
+	if a.mode != ModeBar || a.barDocked == docked {
 		a.mu.Unlock()
 		return
 	}
-	a.barHovered = hovered
-	mode := a.mode
-	focused := a.barFocused
-	wasDocked := a.barDocked
-	if hovered && mode == ModeBar {
-		a.barAutoDockSeq++
-		a.barDocked = false
-	}
+	a.barDocked = docked
 	a.mu.Unlock()
-
-	if hovered && mode == ModeBar && wasDocked {
-		a.syncWindow()
-		a.Invalidate()
-		return
-	}
-	if !hovered && !focused && mode == ModeBar {
-		a.scheduleBarAutoDock()
-	}
+	a.syncWindow()
+	a.Invalidate()
 }
 
 func (a *App) ShowFloatingBar() {
@@ -113,7 +73,6 @@ func (a *App) ShowFloatingBar() {
 	a.mode = ModeBar
 	a.barCollapsed = false
 	a.barDocked = false
-	a.barAutoDockSeq++
 	w := a.win
 	a.mu.Unlock()
 	if w != nil {
@@ -121,20 +80,14 @@ func (a *App) ShowFloatingBar() {
 			a.syncWindowOnMain(w, true, true)
 		})
 	}
-	a.scheduleBarAutoDock()
 }
 
 func (a *App) buildFloatingBarView(c *ui.Context, pal theme.Palette) {
 	a.mu.Lock()
 	docked := a.barDocked
-	wasHovered := a.barHovered
 	a.mu.Unlock()
 
 	root := ui.Column(c).Fill().Background(pal.ChromeBar)
-	hovered := root.Hovered()
-	if hovered != wasHovered {
-		go a.setBarHovered(hovered)
-	}
 	// The corners outside the radius are unpainted: without per-pixel alpha
 	// (no DirectComposition on Windows 7/8.1) they show as black.
 	barRadius, dockRadius := float32(10), float32(5)
