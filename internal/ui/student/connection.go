@@ -63,7 +63,7 @@ func (a *App) showConnectionNotice() {
 				X:             x,
 				Y:             y,
 				AlwaysOnTop:   true,
-				SkipTaskbar:   false,
+				SkipTaskbar:   true,
 				DisableResize: true,
 				Frameless:     true,
 				Content:       ui.View(a.ConnectionNoticeView),
