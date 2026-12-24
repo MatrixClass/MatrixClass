@@ -270,7 +270,8 @@ type sharedFrame struct {
 
 func newEngine(s source) (media.Engine, error) {
 	if err := loadMediaFoundation(); err != nil {
-		return nil, err
+		// Windows 7 has no IMFMediaEngine: play with the Source Reader.
+		return newMF7Engine(s)
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
