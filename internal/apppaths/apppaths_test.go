@@ -90,3 +90,27 @@ func TestDirWritable(t *testing.T) {
 		t.Fatalf("missing dir should not be writable")
 	}
 }
+
+func TestMigrateLegacyDataCopiesMissingFilesOnly(t *testing.T) {
+	exe := t.TempDir()
+	data := t.TempDir()
+	if err := os.WriteFile(filepath.Join(exe, "student-channel-id"), []byte("3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(exe, "guard"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(exe, "guard", "config.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(data, "student-channel-id"), []byte("9\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	migrateLegacyData(exe, data)
+	if b, _ := os.ReadFile(filepath.Join(data, "student-channel-id")); string(b) != "9\n" {
+		t.Fatalf("existing target overwritten: %q", b)
+	}
+	if b, err := os.ReadFile(filepath.Join(data, "guard", "config.json")); err != nil || string(b) != "{}" {
+		t.Fatalf("guard config not migrated: %q err=%v", b, err)
+	}
+}

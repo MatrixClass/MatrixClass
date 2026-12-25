@@ -60,13 +60,46 @@ func realEnv() env {
 	}
 }
 
+// legacyDataFiles are configs older portable installs (writable Program Files
+// / 安装目录) left next to the executable; they move to the per-user dir when
+// the client starts running as an ordinary user and can no longer write there.
+var legacyDataFiles = []string{
+	"student-channel-id", "student-network.json", "trusted-teacher.txt",
+	"student-exit-password.sha256", "student-update-source",
+	"nexlab-teacher.db", "nexlab-teacher.db-wal", "nexlab-teacher.db-shm", "teacher-identity.key",
+	"guard/config.json",
+}
+
+// migrateLegacyData copies config files that exist in the old exe folder but
+// not yet in the new data dir. Existing target files always win.
+func migrateLegacyData(exeDir, dataDir string) {
+	for _, name := range legacyDataFiles {
+		if _, err := os.Stat(filepath.Join(dataDir, name)); err == nil {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(exeDir, name))
+		if err != nil {
+			continue
+		}
+		dst := filepath.Join(dataDir, name)
+		_ = os.MkdirAll(filepath.Dir(dst), 0o755)
+		_ = os.WriteFile(dst, b, 0o600)
+	}
+}
+
 // Resolve returns the data and log directories for this process, creating
 // them when possible. dbFile is the database file name used to detect an
 // existing portable install (e.g. "nexlab-teacher.db"; may be empty).
 func Resolve(dbFile string) Paths {
-	p := resolve(realEnv(), dbFile)
+	e := realEnv()
+	p := resolve(e, dbFile)
 	_ = os.MkdirAll(p.DataDir, 0o755)
 	_ = os.MkdirAll(p.LogDir, 0o755)
+	if !p.Portable && e.goos == "windows" && e.exePath != "" {
+		if exeDir := filepath.Dir(e.exePath); exeDir != p.DataDir {
+			migrateLegacyData(exeDir, p.DataDir)
+		}
+	}
 	return p
 }
 
