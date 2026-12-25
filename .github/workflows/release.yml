@@ -217,7 +217,7 @@ jobs:
   macos:
     name: build-macos
     needs: [prepare, test]
-    runs-on: macos-latest
+    runs-on: macos-15-intel # arm64 macos-latest runners are capacity-cancelled after 15 min since 2026-11
     env:
       MATRIXCLASS_VERSION: ${{ needs.prepare.outputs.version }}
       SIGN_ADHOC: "1"
