@@ -214,37 +214,39 @@ jobs:
           path: out/*
           if-no-files-found: error
 
-  macos:
-    name: build-macos
-    needs: [prepare, test]
-    runs-on: macos-15-intel # arm64 macos-latest runners are capacity-cancelled after 15 min since 2026-11
-    env:
-      MATRIXCLASS_VERSION: ${{ needs.prepare.outputs.version }}
-      SIGN_ADHOC: "1"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Build macOS packages
-        shell: bash
-        run: sh scripts/build-darwin-package.sh dist/darwin
-      - name: Collect artifacts
-        shell: bash
-        run: |
-          mkdir -p out
-          cp dist/darwin/matrixclass-macos-*.zip out/
-          cp dist/darwin/matrixclass-macos-universal.dmg out/
-          ls -l out
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-macos
-          path: out/*
-          if-no-files-found: error
+# 暂时停用 macOS 打包：GitHub Actions macOS 托管 runner 容量不足，job 排队约 15 分钟后被取消（2026-11 起）。
+# 1.1.6 及之后的版本暂不提供 macOS 构建，后续视 GitHub 情况恢复。
+#   macos:
+#     name: build-macos
+#     needs: [prepare, test]
+#     runs-on: macos-15-intel # arm64 macos-latest runners are capacity-cancelled after 15 min since 2026-11
+#     env:
+#       MATRIXCLASS_VERSION: ${{ needs.prepare.outputs.version }}
+#       SIGN_ADHOC: "1"
+#     steps:
+#       - uses: actions/checkout@v4
+#       - uses: actions/setup-go@v5
+#         with:
+#           go-version-file: go.mod
+#       - name: Build macOS packages
+#         shell: bash
+#         run: sh scripts/build-darwin-package.sh dist/darwin
+#       - name: Collect artifacts
+#         shell: bash
+#         run: |
+#           mkdir -p out
+#           cp dist/darwin/matrixclass-macos-*.zip out/
+#           cp dist/darwin/matrixclass-macos-universal.dmg out/
+#           ls -l out
+#       - uses: actions/upload-artifact@v4
+#         with:
+#           name: release-macos
+#           path: out/*
+#           if-no-files-found: error
 
   publish:
     name: publish-release
-    needs: [prepare, windows, windows-win7, linux, macos]
+    needs: [prepare, windows, windows-win7, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -289,7 +291,8 @@ jobs:
           | Windows 7 SP1 / 8.1 | `matrixclass-teacher-win7-amd64-*-setup.exe` | `matrixclass-student-win7-amd64-*-setup.exe` |
           | 统信 UOS / Deepin / 麒麟 / Ubuntu / Debian | `matrixclass-teacher_*_<arch>.deb` | `matrixclass-student_*_<arch>.deb` |
           | openEuler / 龙蜥 / CentOS / Fedora | `matrixclass-teacher-*.<arch>.rpm` | `matrixclass-student-*.<arch>.rpm` |
-          | macOS | `matrixclass-macos-universal.dmg` | `matrixclass-macos-universal.dmg` |
+
+          - macOS 暂不提供构建：因 GitHub Actions CI 容量限制（macOS 托管 runner 排队超时被取消），1.1.6 及之后的版本暂停发布 macOS 安装包，后续视 GitHub 情况再发布。
 
           - Windows 7 / 8.1 只有 amd64：请使用文件名带 `win7` 的安装包（免安装用 `matrixclass-win7-amd64.zip`）；标准 `windows-amd64` 包需要 Windows 10 及以上。
 

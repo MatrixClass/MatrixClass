@@ -190,50 +190,52 @@ jobs:
           path: out/*
           if-no-files-found: error
 
-  package-macos:
-    name: package-macos
-    needs: build-targets
-    runs-on: macos-15-intel # arm64 macos-latest runners are capacity-cancelled after 15 min since 2026-11
-    env:
-      SIGN_ADHOC: "1"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-      - name: Stage binaries from build-targets
-        shell: bash
-        run: |
-          mkdir -p dist/darwin
-          for arch in amd64 arm64; do
-            for app in teacher student; do
-              cp "artifacts/darwin-$arch/matrixclass-$app" "dist/darwin/matrixclass-$app-darwin-$arch"
-            done
-          done
-          for app in teacher student; do
-            lipo -create -output "dist/darwin/matrixclass-$app-darwin-universal" \
-              "dist/darwin/matrixclass-$app-darwin-amd64" "dist/darwin/matrixclass-$app-darwin-arm64"
-          done
-      - name: Build macOS packages
-        shell: bash
-        run: SKIP_BUILD=1 sh scripts/build-darwin-package.sh dist/darwin
-      - name: Collect artifacts
-        shell: bash
-        run: |
-          mkdir -p out
-          cp dist/darwin/matrixclass-macos-*.zip out/
-          cp dist/darwin/matrixclass-macos-universal.dmg out/
-          ls -l out
-      - uses: actions/upload-artifact@v4
-        with:
-          name: installer-macos
-          path: out/*
-          if-no-files-found: error
+# 暂时停用 macOS 打包：GitHub Actions macOS 托管 runner 容量不足，job 排队约 15 分钟后被取消（2026-11 起）。
+# 1.1.6 及之后的版本暂不提供 macOS 构建，后续视 GitHub 情况恢复。
+#   package-macos:
+#     name: package-macos
+#     needs: build-targets
+#     runs-on: macos-15-intel # arm64 macos-latest runners are capacity-cancelled after 15 min since 2026-11
+#     env:
+#       SIGN_ADHOC: "1"
+#     steps:
+#       - uses: actions/checkout@v4
+#       - uses: actions/download-artifact@v4
+#         with:
+#           path: artifacts
+#       - name: Stage binaries from build-targets
+#         shell: bash
+#         run: |
+#           mkdir -p dist/darwin
+#           for arch in amd64 arm64; do
+#             for app in teacher student; do
+#               cp "artifacts/darwin-$arch/matrixclass-$app" "dist/darwin/matrixclass-$app-darwin-$arch"
+#             done
+#           done
+#           for app in teacher student; do
+#             lipo -create -output "dist/darwin/matrixclass-$app-darwin-universal" \
+#               "dist/darwin/matrixclass-$app-darwin-amd64" "dist/darwin/matrixclass-$app-darwin-arm64"
+#           done
+#       - name: Build macOS packages
+#         shell: bash
+#         run: SKIP_BUILD=1 sh scripts/build-darwin-package.sh dist/darwin
+#       - name: Collect artifacts
+#         shell: bash
+#         run: |
+#           mkdir -p out
+#           cp dist/darwin/matrixclass-macos-*.zip out/
+#           cp dist/darwin/matrixclass-macos-universal.dmg out/
+#           ls -l out
+#       - uses: actions/upload-artifact@v4
+#         with:
+#           name: installer-macos
+#           path: out/*
+#           if-no-files-found: error
 
   test-and-build:
     name: test-and-build
     if: always()
-    needs: [unit-test, build-targets, package-windows, package-linux, package-macos]
+    needs: [unit-test, build-targets, package-windows, package-linux]
     runs-on: ubuntu-latest
     steps:
       - name: Require all CI jobs to pass

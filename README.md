@@ -190,6 +190,8 @@ dist\matrixclass-student.exe --demo
 
 构建脚本会生成 Intel、Apple Silicon 和 Universal 2 二进制。未签名版本需要在 macOS 上处理系统安全提示和隐私权限。
 
+> 受 GitHub Actions CI 容量限制（macOS 托管 runner 排队超时被取消），1.1.6 及之后的版本暂不发布 macOS 构建，后续视 GitHub 情况再发布。
+
 ### 全平台发行构建
 
 ```powershell
