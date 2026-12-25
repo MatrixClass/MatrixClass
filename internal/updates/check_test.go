@@ -77,8 +77,11 @@ func TestMirrorCheckUsesSelectedPrefix(t *testing.T) {
 	previous := http.DefaultClient
 	http.DefaultClient = server.Client()
 	defer func() { http.DefaultClient = previous }()
+	previousPlatform := platformName
+	platformName = func() string { return "win7" }
+	defer func() { platformName = previousPlatform }()
 	got := make(chan Release, 1)
-	checker := Checker{notify: func(result Release) { got <- result }}
+	checker := Checker{role: "student", notify: func(result Release) { got <- result }}
 	checker.Start(t.Context(), "1.0.0", false, nil)
 	checker.run(true, NewSource(server.URL+"/proxy"))
 	select {
@@ -217,7 +220,7 @@ func TestReleaseRedirectAndStartup(t *testing.T) {
 		t.Fatalf("fallback: %+v %v", result, err)
 	}
 	got := make(chan Release, 1)
-	checker := Checker{endpoint: server.URL, notify: func(release Release) { got <- release }}
+	checker := Checker{role: "student", endpoint: server.URL, notify: func(release Release) { got <- release }}
 	checker.Start(context.Background(), "1.0.0", true, nil)
 	select {
 	case found := <-got:
@@ -226,5 +229,38 @@ func TestReleaseRedirectAndStartup(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("no startup notice")
+	}
+}
+
+func TestReleaseWithoutPlatformAssetIsNotAnUpdate(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"tag_name":"v1.1.6","assets":[{"name":"matrixclass-student-windows-amd64-1.1.6-setup.exe"}]}`)
+	}))
+	defer server.Close()
+	previousPlatform := platformName
+	platformName = func() string { return "darwin" }
+	defer func() { platformName = previousPlatform }()
+	notified := make(chan Release, 1)
+	checker := Checker{role: "student", endpoint: server.URL, notify: func(r Release) { notified <- r }}
+	checker.Start(t.Context(), "1.1.5", false, nil)
+	checker.run(true, NewSource(""))
+	select {
+	case r := <-notified:
+		t.Fatalf("update popup for a release without a macOS asset: %+v", r)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if got := checker.Status(); got != "新版本 v1.1.6 暂未提供当前系统的安装包" {
+		t.Fatalf("manual status = %q", got)
+	}
+	checker2 := Checker{role: "student", endpoint: server.URL, notify: func(r Release) { notified <- r }}
+	checker2.Start(t.Context(), "1.1.5", false, nil)
+	checker2.run(false, NewSource(""))
+	select {
+	case r := <-notified:
+		t.Fatalf("automatic update popup: %+v", r)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if got := checker2.Status(); got != "已是最新版本" {
+		t.Fatalf("automatic status = %q", got)
 	}
 }

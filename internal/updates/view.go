@@ -12,10 +12,10 @@ import (
 
 var publicKey string
 
-func installer(role string, release Release) string {
-	if publicKey == "" {
-		return ""
-	}
+// platformName is the release-asset platform for this process; tests override it.
+var platformName = detectPlatform
+
+func detectPlatform() string {
 	platform := runtime.GOOS
 	if platform == "windows" && LegacyWindows() {
 		platform = "win7"
@@ -27,13 +27,26 @@ func installer(role string, release Release) string {
 			platform = "rpm"
 		}
 	}
-	name := updatepkg.Filename(role, platform, runtime.GOARCH, release.Tag)
-	if platform == "win7" && !release.hasAsset(name) {
-		// A release published before the win7 target existed has no such
-		// installer: leave Windows 7/8.1 to the download page.
+	return platform
+}
+
+// assetName is the release asset this build installs from, or "" when the
+// release does not publish one for this platform (macOS since 1.1.6, a Linux
+// distro without its package, an old release without the win7 build). A release
+// without an asset list (the redirect fallback) is taken to have it.
+func assetName(role string, release Release) string {
+	name := updatepkg.Filename(role, platformName(), runtime.GOARCH, release.Tag)
+	if name == "" || !release.hasAsset(name) {
 		return ""
 	}
 	return name
+}
+
+func installer(role string, release Release) string {
+	if publicKey == "" {
+		return ""
+	}
+	return assetName(role, release)
 }
 
 // hasAsset reports whether the release lists the named asset. A release
@@ -55,6 +68,7 @@ func (checker *Checker) Attach(ctx context.Context, parent *mygo.Window, role, v
 	ctx, cancelParent := context.WithCancel(ctx)
 	parent.OnClosed(cancelParent)
 	checker.mu.Lock()
+	checker.role = role
 	checker.startupSource = NewSource(prefix)
 	checker.history = readHistory(role)
 	checker.notify = func(release Release) {
@@ -67,12 +81,7 @@ func (checker *Checker) Attach(ctx context.Context, parent *mygo.Window, role, v
 				return
 			}
 			session, cancel := context.WithCancel(ctx)
-			name := installer(role, release)
-			status := ""
-			if name == "" && publicKey != "" && LegacyWindows() {
-				status = "当前版本暂未提供 Windows 7 / 8.1 安装包，请前往官网下载。"
-			}
-			panel := &updateWindow{ctx: session, checker: checker, role: role, version: version, release: release, name: name, status: status, source: NewSource(release.prefix)}
+			panel := &updateWindow{ctx: session, checker: checker, role: role, version: version, release: release, name: installer(role, release), source: NewSource(release.prefix)}
 			active = panel
 			panel.win = mygo.NewWindow(mygo.WindowOptions{Title: "MatrixClass 软件更新", Width: 560, Height: 490, MinWidth: 500, MinHeight: 420, AlwaysOnTop: role == "student", Content: ui.View(panel.view)})
 			stop := context.AfterFunc(ctx, func() { panel.win.Destroy() })

@@ -95,6 +95,7 @@ func compare(result Release, current string) (Release, error) {
 type Checker struct {
 	mu                        sync.Mutex
 	ctx                       context.Context
+	role                      string
 	endpoint, current, status string
 	startupSource             Source
 	busy, manual              bool
@@ -172,6 +173,12 @@ func (checker *Checker) run(manual bool, source Source) {
 		result, err := check(ctx, query+endpoint, query+releasePage, current)
 		result.prefix = prefix
 		checker.mu.Lock()
+		missing := ""
+		if err == nil && result.Newer && assetName(checker.role, result) == "" {
+			// 新版本没有给当前系统打包（如 1.1.6 的 macOS、缺少 deb/rpm 的发行版）：
+			// 不算可更新的版本，不弹更新提醒。
+			missing, result.Newer = result.Tag, false
+		}
 		checker.busy = false
 		checker.failed = err != nil && checker.manual
 		switch {
@@ -181,6 +188,8 @@ func (checker *Checker) run(manual bool, source Source) {
 			checker.status = err.Error()
 		case result.Newer:
 			checker.status = "发现新版本 " + result.Tag
+		case missing != "" && checker.manual:
+			checker.status = "新版本 " + missing + " 暂未提供当前系统的安装包"
 		default:
 			checker.status = "已是最新版本"
 		}
