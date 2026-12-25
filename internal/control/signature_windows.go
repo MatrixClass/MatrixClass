@@ -14,7 +14,97 @@ import (
 var (
 	modCrypt32   = windows.NewLazySystemDLL("crypt32.dll")
 	procMsgClose = modCrypt32.NewProc("CryptMsgClose")
+
+	modWintrust                             = windows.NewLazySystemDLL("wintrust.dll")
+	procCryptCATAdminAcquireContext         = modWintrust.NewProc("CryptCATAdminAcquireContext")
+	procCryptCATAdminCalcHashFromFileHandle = modWintrust.NewProc("CryptCATAdminCalcHashFromFileHandle")
+	procCryptCATAdminEnumCatalogFromHash    = modWintrust.NewProc("CryptCATAdminEnumCatalogFromHash")
+	procCryptCATAdminReleaseCatalogContext  = modWintrust.NewProc("CryptCATAdminReleaseCatalogContext")
+	procCryptCATAdminReleaseContext         = modWintrust.NewProc("CryptCATAdminReleaseContext")
+	procCryptCATCatalogInfoFromContext      = modWintrust.NewProc("CryptCATCatalogInfoFromContext")
 )
+
+type winTrustCatalogInfo struct {
+	Size              uint32
+	CatalogVersion    uint32
+	CatalogFilePath   *uint16
+	MemberTag         *uint16
+	MemberFilePath    *uint16
+	MemberFile        windows.Handle
+	CalculatedHash    *byte
+	CalculatedHashLen uint32
+	CatalogContext    uintptr
+	CatAdmin          windows.Handle
+}
+
+type catalogInfo struct {
+	Size        uint32
+	CatalogFile [260]uint16
+}
+
+// verifyCatalog checks whether the file is a member of a system catalog signed
+// by a trusted publisher. Windows' own binaries (cmd.exe, notepad.exe, …) are
+// catalog-signed instead of carrying an embedded signature, so WinVerifyTrust
+// with WTD_CHOICE_FILE alone reports them as unsigned.
+func verifyCatalog(path16 *uint16) bool {
+	file, err := windows.CreateFile(path16, windows.GENERIC_READ,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(file)
+	var catAdmin windows.Handle
+	if r1, _, _ := procCryptCATAdminAcquireContext.Call(uintptr(unsafe.Pointer(&catAdmin)), 0, 0); r1 == 0 {
+		return false
+	}
+	defer procCryptCATAdminReleaseContext.Call(uintptr(catAdmin), 0)
+	var hashLen uint32
+	procCryptCATAdminCalcHashFromFileHandle.Call(uintptr(file), uintptr(unsafe.Pointer(&hashLen)), 0, 0)
+	if hashLen == 0 || hashLen > 128 {
+		return false
+	}
+	hash := make([]byte, hashLen)
+	if r1, _, _ := procCryptCATAdminCalcHashFromFileHandle.Call(uintptr(file), uintptr(unsafe.Pointer(&hashLen)), uintptr(unsafe.Pointer(&hash[0])), 0); r1 == 0 {
+		return false
+	}
+	hCat, _, _ := procCryptCATAdminEnumCatalogFromHash.Call(uintptr(catAdmin), uintptr(unsafe.Pointer(&hash[0])), uintptr(hashLen), 0, 0)
+	if hCat == 0 {
+		return false
+	}
+	defer procCryptCATAdminReleaseCatalogContext.Call(uintptr(catAdmin), hCat, 0)
+	ci := catalogInfo{Size: uint32(unsafe.Sizeof(catalogInfo{}))}
+	if r1, _, _ := procCryptCATCatalogInfoFromContext.Call(hCat, uintptr(unsafe.Pointer(&ci)), 0); r1 == 0 {
+		return false
+	}
+	const hexDigits = "0123456789ABCDEF"
+	tag := make([]uint16, 0, hashLen*2+1)
+	for _, b := range hash {
+		tag = append(tag, uint16(hexDigits[b>>4]), uint16(hexDigits[b&0x0f]))
+	}
+	tag = append(tag, 0)
+	wci := winTrustCatalogInfo{
+		Size:              uint32(unsafe.Sizeof(winTrustCatalogInfo{})),
+		CatalogFilePath:   &ci.CatalogFile[0],
+		MemberTag:         &tag[0],
+		MemberFilePath:    path16,
+		MemberFile:        file,
+		CalculatedHash:    &hash[0],
+		CalculatedHashLen: hashLen,
+		CatAdmin:          catAdmin,
+	}
+	data := windows.WinTrustData{
+		Size:                            uint32(unsafe.Sizeof(windows.WinTrustData{})),
+		UIChoice:                        windows.WTD_UI_NONE,
+		RevocationChecks:                windows.WTD_REVOKE_NONE,
+		UnionChoice:                     windows.WTD_CHOICE_CATALOG,
+		StateAction:                     windows.WTD_STATEACTION_VERIFY,
+		FileOrCatalogOrBlobOrSgnrOrCert: unsafe.Pointer(&wci),
+	}
+	verifyErr := windows.WinVerifyTrustEx(windows.InvalidHWND, &windows.WINTRUST_ACTION_GENERIC_VERIFY_V2, &data)
+	data.StateAction = windows.WTD_STATEACTION_CLOSE
+	_ = windows.WinVerifyTrustEx(windows.InvalidHWND, &windows.WINTRUST_ACTION_GENERIC_VERIFY_V2, &data)
+	return verifyErr == nil
+}
 
 // verifyExecutable runs WinVerifyTrust (the same check Explorer and SmartScreen
 // use) over the file and, when an embedded signature is present, reads the
@@ -55,6 +145,10 @@ func verifyExecutable(path string) (SignatureInfo, error) {
 		return result, nil
 	}
 	if isNoSignatureError(verifyErr) {
+		if verifyCatalog(path16) {
+			result.Signed = true
+			result.Valid = true
+		}
 		return result, nil
 	}
 	result.Signed = true

@@ -212,6 +212,11 @@ func (p *PolicyEnforcer) EnforceProcessesOnce() ([]ProcessInfo, error) {
 			continue
 		}
 		if err := inspector.TerminateProcess(proc.PID); err != nil {
+			// A process owned by another account (SYSTEM services, etc.) cannot
+			// be terminated by the student user; that is not a policy failure.
+			if errors.Is(err, os.ErrPermission) {
+				continue
+			}
 			errs = append(errs, fmt.Errorf("terminate %s (pid=%d): %w", proc.Name, proc.PID, err))
 			continue
 		}
