@@ -172,6 +172,32 @@ func TestStudentForcedFullscreenHidesControls(t *testing.T) {
 	}
 }
 
+func TestStudentForcedFullscreenCoversWholeWindow(t *testing.T) {
+	app, _ := newMultiScreenStudentApp()
+	app.StartBroadcastWithConfig(core.BroadcastConfig{ForceFullscreen: true, Screens: []int{0}})
+	defer app.StopBroadcast()
+
+	// 16:10 纯红画面，在 900x560 的窗口里按等比缩放应当铺满。
+	frame := &core.VideoFrame{Width: 160, Height: 100, Data: make([]byte, 160*100*4)}
+	for i := 0; i < len(frame.Data); i += 4 {
+		frame.Data[i], frame.Data[i+3] = 0xFF, 0xFF
+	}
+	app.UpdateVideoFrame(frame)
+
+	tester := ui.NewTester(app.View, 900, 560)
+	tester.Frame()
+	img := tester.Image()
+	red := 0
+	for i := 0; i+3 < len(img.Pix); i += 4 {
+		if img.Pix[i] > 200 && img.Pix[i+1] < 60 && img.Pix[i+2] < 60 {
+			red++
+		}
+	}
+	if ratio := float64(red) / float64(900*560); ratio < 0.95 {
+		t.Fatalf("forced fullscreen broadcast covers %.0f%% of the window, want >= 95%%", ratio*100)
+	}
+}
+
 func TestStudentWindowedBroadcastKeepsControls(t *testing.T) {
 	app, guard := newMultiScreenStudentApp()
 	app.StartBroadcastWithConfig(core.BroadcastConfig{Mode: core.BroadcastWindowed})

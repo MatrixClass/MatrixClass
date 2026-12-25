@@ -266,11 +266,9 @@ func (a *App) buildBroadcastView(c *ui.Context, pal theme.Palette) {
 	a.mu.Unlock()
 	stale := viewMode == ModeBroadcast && broadcastActive && !lastFrame.IsZero() && time.Since(lastFrame) > broadcastStaleAfter
 	ui.Column(c).Fill().Background(pal.TheatreBg).Children(func() {
-		if forced {
-			// 强制全屏：没有标题栏和按钮，学生无法缩放、切换或返回悬浮条，
-			// 只能等教师端结束广播。右下角留一行提示，避免像卡死。
-			ui.Spacer(c)
-		} else {
+		// 强制全屏：没有标题栏和按钮，学生无法缩放、切换或返回悬浮条，
+		// 只能等教师端结束广播。提示浮在画面之上，不占用画面高度。
+		if !forced {
 			ui.Row(c).FillWidth().Padding(6, 12).Background(pal.ChromeBar).AlignItems(ui.Center).Gap(8).DragWindow().Children(func() {
 				a.mu.Lock()
 				mode := a.mode
@@ -308,7 +306,11 @@ func (a *App) buildBroadcastView(c *ui.Context, pal theme.Palette) {
 			})
 		}
 
-		ui.Column(c).Grow(1).FillWidth().Center().Padding(12).Children(func() {
+		pad := float32(12)
+		if forced {
+			pad = 0 // 强制全屏：画面贴边铺满，不留黑边
+		}
+		ui.Column(c).Grow(1).FillWidth().Center().Padding(pad).Children(func() {
 			if viewMode == ModeBroadcast && broadcastActive && !health.Healthy && health.Message != "" && health.Message != "等待首帧" {
 				ui.Badge(c, "教师端告警："+health.Message).Padding(4, 10).Radius(3).
 					Background(ui.Hex("#5A1F1F")).TextColor(ui.Hex("#FFD7D5")).FontSize(12)
@@ -370,7 +372,8 @@ func (a *App) buildBroadcastView(c *ui.Context, pal theme.Palette) {
 					hint = "教师端正在多屏全屏广播（共 " + strconv.Itoa(len(screens)) + " 屏），结束后自动回到悬浮条"
 				}
 				ui.Badge(c, hint).Padding(4, 10).Radius(4).
-					Background(ui.Hex("#3A3A3A")).TextColor(ui.Hex("#D4D4D4")).FontSize(12)
+					Background(ui.Hex("#3A3A3A")).TextColor(ui.Hex("#D4D4D4")).FontSize(12).
+					Absolute().Left(24).Bottom(24)
 			}
 		})
 	})
