@@ -197,10 +197,13 @@ func (s *Store) SaveHash(hash string) error {
 	}
 	if elevateErr, attempted := elevateSaveHash(hash); attempted {
 		if elevateErr != nil {
-			return fmt.Errorf("保存到受保护位置失败（需要管理员授权）: %w", elevateErr)
+			return fmt.Errorf("保存到受保护位置失败: %w", elevateErr)
 		}
 		// Re-verify that the elevated helper actually produced a readable file.
 		if h, _, loadErr := s.Load(); loadErr == nil && h == hash {
+			if s.Legacy != "" && s.Legacy != s.Primary {
+				_ = os.Remove(s.Legacy)
+			}
 			return nil
 		}
 		return fmt.Errorf("管理员写入退出密码后校验失败: %v", err)
@@ -328,22 +331,33 @@ func (s *Store) MigrateLegacy() error {
 	// Preserve the existing value as-is; UpgradeLegacy will replace an old
 	// SHA-256 digest with a salted one after the next successful verification.
 	if err := s.SaveDirect(h); err != nil {
-		return err
+		if svcErr := serviceSaveHash(h); svcErr != nil {
+			return err
+		}
+		if s.Legacy != "" && s.Legacy != s.Primary {
+			_ = os.Remove(s.Legacy)
+		}
 	}
 	return nil
 }
 
 // UpgradeLegacy replaces a legacy SHA-256 digest with a salted hash after the
-// caller verified raw. It writes directly (no UAC prompt); if that is not
-// permitted the old value remains usable. It reports whether an upgrade was
-// written and returns the new hash.
+// caller verified raw. It writes directly; when that is denied it asks the
+// student service (no UAC prompt). If neither is permitted the old value
+// remains usable. It reports whether an upgrade was written and returns the
+// new hash.
 func (s *Store) UpgradeLegacy(raw string) (string, bool) {
 	newHash, err := HashPassword(raw)
 	if err != nil {
 		return "", false
 	}
 	if err := s.SaveDirect(newHash); err != nil {
-		return "", false
+		if svcErr := serviceSaveHash(newHash); svcErr != nil {
+			return "", false
+		}
+		if s.Legacy != "" && s.Legacy != s.Primary {
+			_ = os.Remove(s.Legacy)
+		}
 	}
 	return newHash, true
 }

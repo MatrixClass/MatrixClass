@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"nexlab/internal/apppaths"
+	"nexlab/internal/exitpass"
 	"nexlab/internal/logging"
 )
 
@@ -187,12 +188,20 @@ type serviceSupervisor struct {
 	doneCh   chan struct{}
 	mu       sync.Mutex
 	child    windows.Handle
+	childPID uint32
 }
 
 func newServiceSupervisor() *serviceSupervisor {
 	return &serviceSupervisor{stopCh: make(chan struct{}), doneCh: make(chan struct{})}
 }
 
+// childProcessID is the supervised client pid; the exit-password pipe only
+// accepts requests from this process.
+func (s *serviceSupervisor) childProcessID() uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.childPID
+}
 func (s *serviceSupervisor) start() { go s.loop() }
 
 func (s *serviceSupervisor) stop() {
@@ -203,6 +212,7 @@ func (s *serviceSupervisor) stop() {
 func (s *studentService) Execute(args []string, r <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
 	changes <- svc.Status{State: svc.StartPending}
 	sup := newServiceSupervisor()
+	go exitpass.ServeAdminPipe(exitpass.New(exitpass.SecurePath(), ""), sup.childProcessID)
 	sup.start()
 	changes <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
 	for c := range r {
@@ -239,6 +249,7 @@ func (s *serviceSupervisor) loop() {
 		}
 		s.mu.Lock()
 		s.child = 0
+		s.childPID = 0
 		s.mu.Unlock()
 		windows.CloseHandle(child)
 		child = 0
@@ -249,6 +260,7 @@ func (s *serviceSupervisor) loop() {
 		}
 		s.mu.Lock()
 		s.child = 0
+		s.childPID = 0
 		s.mu.Unlock()
 		_ = windows.TerminateProcess(child, 1)
 		windows.CloseHandle(child)
@@ -286,6 +298,7 @@ func (s *serviceSupervisor) loop() {
 			launchedAt = time.Now()
 			s.mu.Lock()
 			s.child = h
+			s.childPID = pid
 			s.mu.Unlock()
 			log.Printf("service: 已在用户会话启动学生端 pid=%d", pid)
 			continue
@@ -342,8 +355,10 @@ func sleepOrStop(stopCh <-chan struct{}, d time.Duration) bool {
 }
 
 // launchStudentInConsoleSession starts this executable in the active console
-// session under the logged-on user's token with "-autostart -no-watchdog": the
-// service (not the in-session watchdog) supervises this launch.
+// session under the logged-on user's ordinary (filtered) token with
+// "-autostart -no-watchdog": the service (not the in-session watchdog)
+// supervises this launch. Privileged work (exit-password storage) is done by
+// the service itself, so the client stays a normal user like its UI peers.
 func launchStudentInConsoleSession() (windows.Handle, uint32, error) {
 	self, err := os.Executable()
 	if err != nil {
@@ -353,14 +368,9 @@ func launchStudentInConsoleSession() (windows.Handle, uint32, error) {
 	if sessionID == 0xFFFFFFFF {
 		return 0, 0, errors.New("没有活动的控制台会话")
 	}
-	var userToken windows.Token
-	if err := windows.WTSQueryUserToken(sessionID, &userToken); err != nil {
-		return 0, 0, fmt.Errorf("WTSQueryUserToken(session %d): %w", sessionID, err)
-	}
-	defer userToken.Close()
-	var primary windows.Token
-	if err := windows.DuplicateTokenEx(userToken, windows.MAXIMUM_ALLOWED, nil, windows.SecurityImpersonation, windows.TokenPrimary, &primary); err != nil {
-		return 0, 0, fmt.Errorf("DuplicateTokenEx: %w", err)
+	primary, err := consoleUserToken(sessionID)
+	if err != nil {
+		return 0, 0, err
 	}
 	defer primary.Close()
 	var env *uint16
@@ -389,4 +399,56 @@ func launchStudentInConsoleSession() (windows.Handle, uint32, error) {
 	}
 	windows.CloseHandle(pi.Thread)
 	return pi.Process, pi.ProcessId, nil
+}
+
+// consoleUserToken returns a primary token for the logged-on user's desktop
+// shell (explorer.exe). WTSQueryUserToken hands back the full administrator
+// token when UAC is on; explorer's token is the filtered ordinary-user one.
+func consoleUserToken(sessionID uint32) (windows.Token, error) {
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err == nil {
+		defer windows.CloseHandle(snap)
+		var entry windows.ProcessEntry32
+		entry.Size = uint32(unsafe.Sizeof(entry))
+		for err = windows.Process32First(snap, &entry); err == nil; err = windows.Process32Next(snap, &entry) {
+			if syscall.UTF16ToString(entry.ExeFile[:]) != "explorer.exe" {
+				continue
+			}
+			var sid uint32
+			if err := windows.ProcessIdToSessionId(entry.ProcessID, &sid); err != nil || sid != sessionID {
+				continue
+			}
+			if tok, err := processPrimaryToken(entry.ProcessID); err == nil {
+				return tok, nil
+			}
+		}
+	}
+	var userToken windows.Token
+	if err := windows.WTSQueryUserToken(sessionID, &userToken); err != nil {
+		return 0, fmt.Errorf("WTSQueryUserToken(session %d): %w", sessionID, err)
+	}
+	defer userToken.Close()
+	var primary windows.Token
+	if err := windows.DuplicateTokenEx(userToken, windows.MAXIMUM_ALLOWED, nil, windows.SecurityImpersonation, windows.TokenPrimary, &primary); err != nil {
+		return 0, fmt.Errorf("DuplicateTokenEx: %w", err)
+	}
+	return primary, nil
+}
+
+func processPrimaryToken(pid uint32) (windows.Token, error) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return 0, err
+	}
+	defer windows.CloseHandle(h)
+	var tok windows.Token
+	if err := windows.OpenProcessToken(h, windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY, &tok); err != nil {
+		return 0, err
+	}
+	defer tok.Close()
+	var primary windows.Token
+	if err := windows.DuplicateTokenEx(tok, windows.MAXIMUM_ALLOWED, nil, windows.SecurityImpersonation, windows.TokenPrimary, &primary); err != nil {
+		return 0, err
+	}
+	return primary, nil
 }

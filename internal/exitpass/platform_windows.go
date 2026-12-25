@@ -169,10 +169,27 @@ func runElevated(args ...string) error {
 	return nil
 }
 
+// serviceSaveHash asks the student service to write hash; it returns
+// errAdminUnavailable (or the pipe error) when the service is not there.
+func serviceSaveHash(hash string) error {
+	if !IsSupportedHash(hash) {
+		return ErrInvalidHash
+	}
+	return pipeAdminRequest("SAVE " + hash)
+}
+
 func elevateSaveHash(hash string) (error, bool) {
 	if !IsSecureHash(hash) {
 		return ErrInvalidHash, true
 	}
+	// Normal path: the LocalSystem student service owns ProgramData and writes
+	// on behalf of this ordinary-user client.
+	if err := pipeAdminRequest("SAVE " + hash); err == nil {
+		return nil, true
+	} else if !errors.Is(err, errAdminUnavailable) {
+		return err, true
+	}
+	// No service (e.g. HKLM Run fallback install): ask for UAC elevation.
 	if os.Getenv("MATRIXCLASS_NO_ELEVATION") == "1" {
 		return errors.New("已禁用管理员授权"), true
 	}
@@ -196,6 +213,11 @@ func elevateSaveHash(hash string) (error, bool) {
 }
 
 func elevateClearPassword() (error, bool) {
+	if err := pipeAdminRequest("CLEAR"); err == nil {
+		return nil, true
+	} else if !errors.Is(err, errAdminUnavailable) {
+		return err, true
+	}
 	if os.Getenv("MATRIXCLASS_NO_ELEVATION") == "1" {
 		return errors.New("已禁用管理员授权"), true
 	}
