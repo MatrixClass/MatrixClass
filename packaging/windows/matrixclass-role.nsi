@@ -242,12 +242,18 @@ program_ready:
   ; -service install 把 matrixclass-student.exe 注册成 Windows 服务（开机即起、
   ; 学生端被杀/崩溃后由服务在用户桌面重新拉起，并带服务自身的失败重启策略）。
   ; 服务注册失败时退回 HKLM Run + 学生端内嵌看门狗（-watchdog 同程序副本）。
+  ; Run 值写进 64 位视图：NSIS 是 32 位进程，默认落在 WOW6432Node，regedit 里
+  ; 按常规路径查不到。其余键留在 32 位视图，和 1.1.5 及更早安装的保持一致。
+  SetRegView 64
   DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "MatrixClassStudent"
+  SetRegView 32
   nsExec::ExecToLog '"$INSTDIR\matrixclass-student.exe" -service install'
   Pop $0
   ${If} $0 != 0
     DetailPrint "服务注册失败（$0），改用登录自启 + 内嵌看门狗。"
+    SetRegView 64
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "MatrixClassStudent" '"$INSTDIR\matrixclass-student.exe" -autostart'
+    SetRegView 32
     Exec '"$INSTDIR\matrixclass-student.exe"'
   ${EndIf}
 !endif
@@ -255,7 +261,9 @@ SectionEnd
 
 Section "Uninstall"
 !if "${APP_ROLE}" == "student"
+  SetRegView 64
   DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "MatrixClassStudent"
+  SetRegView 32
   ; 先卸载服务（会停掉它拉起的学生端），再结束残留进程（含旧版独立守护、
   ; 学生端自己拉起的 -watchdog 副本），否则它们会重新拉起学生端、文件删不掉。
   nsExec::ExecToLog '"$INSTDIR\matrixclass-student.exe" -service uninstall'
