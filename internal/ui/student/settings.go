@@ -475,11 +475,70 @@ func (a *App) saveUpdateSource() error {
 	return nil
 }
 
+// deviceNamePath is the settings override of the device name; absent means
+// the hostname is used.
+func (a *App) deviceNamePath() string {
+	if a.exitPasswordPath == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(a.exitPasswordPath), "student-device-name")
+}
+
+func (a *App) loadDeviceName() {
+	path := a.deviceNamePath()
+	if path == "" {
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	if name := strings.TrimSpace(string(data)); name != "" {
+		a.machineName = name
+	}
+}
+
+// saveDeviceName persists the device name; the hostname clears the override.
+func (a *App) saveDeviceName(raw string) error {
+	name := strings.TrimSpace(raw)
+	if name == a.hostName {
+		name = ""
+	}
+	if path := a.deviceNamePath(); path != "" {
+		if name == "" {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		} else {
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(path, []byte(name), 0o600); err != nil {
+				return err
+			}
+		}
+	}
+	if name == "" {
+		a.machineName = a.hostName
+	} else {
+		a.machineName = name
+	}
+	return nil
+}
+
+// MachineName is the device name the teacher sees; it is registered on connect.
+func (a *App) MachineName() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.machineName
+}
+
 func (a *App) showSettingsWindow() {
 	a.mu.Lock()
 	a.updateDraft = updates.NewSource(a.updatePrefix)
 	mainWin := a.win
 	a.channelInput = a.channel
+	a.deviceNameInput = a.machineName
 	a.teacherIP = a.networkConfig.TeacherIP
 	a.networkMode = networkModeLabel(a.networkConfig.Mode)
 	a.networkInterface = a.networkConfig.InterfaceName
@@ -540,6 +599,9 @@ func (a *App) SettingsView(c *ui.Context) {
 	ui.Column(c).Fill().Padding(20).Gap(12).Background(theme.GetPalette(false).Canvas).Children(func() {
 		ui.Text(c, "学生端参数设置").FontSize(17).Bold()
 		ui.Scroll(c).Grow(1).FillWidth().Gap(10).ScrollbarAxes(false, true).Scrollbars(true).Children(func() {
+			ui.Text(c, "设备名称").FontSize(12).Bold()
+			ui.TextInput(c, &a.deviceNameInput).Placeholder("默认：" + a.hostName).FillWidth()
+			ui.Text(c, "教师端设备列表显示此名称，留空使用主机名。").FontSize(11).TextColor(theme.GetPalette(false).TextMuted)
 			ui.Text(c, "修改频道后将按新频道重新连接。").FontSize(12).TextColor(theme.GetPalette(false).TextMuted)
 			ui.TextInput(c, &a.channelInput).Placeholder("频道 ID（仅数字）").FillWidth().AutoFocus()
 			ui.Text(c, "教师机 IPv4 地址（可选，留空自动发现）").FontSize(12).Bold()
@@ -564,7 +626,11 @@ func (a *App) SettingsView(c *ui.Context) {
 			a.updateChecker.View(c, nil, &a.updateDraft)
 		})
 		cfg := transport.NetworkConfig{TeacherIP: strings.TrimSpace(a.teacherIP), Mode: networkModeValue(a.networkMode), InterfaceName: a.networkInterface, IgnoreVirtual: a.ignoreVirtual, IgnoreVPN: a.ignoreVPN}
-		reconnect := strings.TrimSpace(a.channelInput) != a.channel || cfg != a.networkConfig || strings.TrimSpace(a.trustInput) != a.initialTrustInput
+		deviceName := strings.TrimSpace(a.deviceNameInput)
+		if deviceName == "" {
+			deviceName = a.hostName
+		}
+		reconnect := strings.TrimSpace(a.channelInput) != a.channel || cfg != a.networkConfig || strings.TrimSpace(a.trustInput) != a.initialTrustInput || deviceName != a.machineName
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
 			if ui.Button(c, "取消").Clicked() {
 				if a.settingsWin != nil {
@@ -577,6 +643,8 @@ func (a *App) SettingsView(c *ui.Context) {
 			}
 			if ui.PrimaryButton(c, label).Clicked() {
 				if err := a.saveUpdateSource(); err != nil {
+					a.settingsError = err.Error()
+				} else if err := a.saveDeviceName(a.deviceNameInput); err != nil {
 					a.settingsError = err.Error()
 				} else if !reconnect {
 					if a.settingsWin != nil {

@@ -41,7 +41,6 @@ type Runtime struct {
 
 	studentID      string
 	studentNo      string
-	machineName    string
 	connectMu      sync.Mutex
 	stopConnect    context.CancelFunc
 	startMu        sync.Mutex
@@ -228,7 +227,6 @@ func NewRuntimeWithTrust(channel, studentID, studentNo, teacherAddr, recvDir str
 		DataDir:       apppaths.Resolve("").DataDir,
 		studentID:     studentID,
 		studentNo:     studentNo,
-		machineName:   host,
 		ctx:           context.Background(),
 		bcastDecodeCh: make(chan []byte, 16),
 		remoteTasks:   make(map[string]remoteexec.CommandTask),

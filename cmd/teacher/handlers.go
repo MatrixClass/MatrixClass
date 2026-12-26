@@ -78,6 +78,17 @@ func (rt *Runtime) wireHandlers() {
 					st.Seat = existing.Seat
 					st.GroupID = existing.GroupID
 					st.CheckedIn = existing.CheckedIn
+					// Registration only carries the machine; keep the identity
+					// the student checked in with.
+					if st.Name == "" {
+						st.Name = existing.Name
+					}
+					if st.StudentNo == "" {
+						st.StudentNo = existing.StudentNo
+					}
+					if st.ClassName == "" {
+						st.ClassName = existing.ClassName
+					}
 				} else if st.Seat.Row == 0 && st.Seat.Col == 0 {
 					st.Seat = rt.nextFreeSeat()
 				}

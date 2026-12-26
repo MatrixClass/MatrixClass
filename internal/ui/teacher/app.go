@@ -222,6 +222,7 @@ type App struct {
 	blockedAppsInput  string
 	allowedAppsInput  string
 	blockedSitesInput string
+	rosterInput       string
 	allowedSitesInput string
 	// verifySignatures 要求白名单内的程序带有效数字签名（Windows Authenticode），
 	// 防止学生用同名程序或替换文件绕过白名单。仅白名单模式生效。
@@ -500,6 +501,9 @@ func (a *App) loadPersistedState() {
 		if cfg.BlockedSites != "" {
 			a.blockedSitesInput = cfg.BlockedSites
 		}
+		if cfg.Roster != "" {
+			a.rosterInput = cfg.Roster
+		}
 		if cfg.LockMessage != "" {
 			a.lockMessage = cfg.LockMessage
 		}
@@ -584,6 +588,7 @@ func (a *App) savePersistedSettings() error {
 		VerifySignatures:   a.verifySignatures,
 		RestartOnGiveUp:    a.restartOnGiveUp,
 		BlockedSites:       a.blockedSitesInput,
+		Roster:             a.rosterInput,
 		LockMessage:        a.lockMessage,
 		LockOnDisconnect:   a.lockOnDisconnect,
 		// Persist the effective timeout even when the mode is off.

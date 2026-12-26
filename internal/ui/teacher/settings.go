@@ -2,11 +2,14 @@ package teacher
 
 import (
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
+	"nexlab/internal/core"
 	"nexlab/internal/protocol"
 	"nexlab/internal/transport"
 	"nexlab/internal/ui/theme"
@@ -25,6 +28,7 @@ func (a *App) openSettings() {
 		useMulticast:   a.useMulticast,
 		monitorQual:    a.monitorQual,
 		monitorFPS:     a.monitorFPS,
+		roster:         a.rosterInput,
 	}
 	a.settingsOpen = true
 }
@@ -36,6 +40,7 @@ type settingsDraft struct {
 	useMulticast   bool
 	monitorQual    float64
 	monitorFPS     float64
+	roster         string
 }
 
 // cancelSettings closes the settings modal and reverts unsaved edits.
@@ -48,6 +53,7 @@ func (a *App) cancelSettings() {
 	a.useMulticast = snap.useMulticast
 	a.monitorQual = snap.monitorQual
 	a.monitorFPS = snap.monitorFPS
+	a.rosterInput = snap.roster
 	a.settingsOpen = false
 	a.syncRuntimeFlags()
 	if monitorChanged && a.monitoring {
@@ -74,7 +80,7 @@ func (a *App) buildSettingsModal(c *ui.Context, pal theme.Palette) {
 	if a.settingsTab == "" {
 		a.settingsTab = settingsTabClassroom
 	}
-	ui.Column(c).Width(680).Height(440).Background(pal.Canvas).Border(1, pal.CardBorder).Radius(4).Clip().Children(func() {
+	ui.Column(c).Width(680).Height(500).Background(pal.Canvas).Border(1, pal.CardBorder).Radius(4).Clip().Children(func() {
 		ui.Row(c).Grow(1).FillWidth().Children(func() {
 			ui.Column(c).Width(150).FillHeight().Background(pal.ChromeRail).Padding(12, 8).Gap(4).Children(func() {
 				ui.Text(c, "设置").FontSize(15).Bold().Padding(4, 8)
@@ -105,8 +111,7 @@ func (a *App) buildSettingsModal(c *ui.Context, pal theme.Palette) {
 				case settingsTabAbout:
 					ui.Scroll(c).Grow(1).FillWidth().Gap(8).ScrollbarAxes(false, true).Scrollbars(true).Children(func() { a.buildSettingsAboutPage(c, pal) })
 				default:
-					a.buildSettingsClassroomPage(c, pal)
-					ui.Spacer(c)
+					ui.Scroll(c).Grow(1).FillWidth().Gap(8).ScrollbarAxes(false, true).Scrollbars(true).Children(func() { a.buildSettingsClassroomPage(c, pal) })
 				}
 				ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
 					if ui.Button(c, "取消").Clicked() {
@@ -171,6 +176,39 @@ func (a *App) buildSettingsClassroomPage(c *ui.Context, pal theme.Palette) {
 			a.openCollectDirPicker()
 		}
 	})
+	ui.Divider(c)
+	ui.Text(c, "班级名单").FontSize(12).Bold()
+	ui.Text(c, "一行一条：学号,姓名,班级（学号或班级可省略）。发起点名时下发学生端，学生在名单里选自己签到。").FontSize(11).TextColor(pal.TextMuted)
+	ui.TextArea(c, &a.rosterInput).Placeholder("20260101,张三,计算机1班").Height(90).FillWidth()
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		if ui.Button(c, "从文件导入...").Padding(4, 10).Clicked() {
+			a.openRosterFilePicker()
+		}
+		if ui.Button(c, "清空").Padding(4, 10).Clicked() {
+			a.rosterInput = ""
+		}
+		ui.Text(c, fmt.Sprintf("已识别 %d 人", len(core.ParseRoster(a.rosterInput)))).FontSize(11).TextColor(pal.TextMuted)
+	})
+}
+
+// openRosterFilePicker loads a text/CSV roster into the settings draft.
+func (a *App) openRosterFilePicker() {
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Title:   "选择班级名单文件",
+			Filters: []mygo.FileFilter{{Name: "文本文件", Extensions: []string{"txt", "csv"}}},
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		data, err := os.ReadFile(paths[0])
+		if err != nil {
+			a.runOnUI(func() { a.statusNote = "读取名单失败: " + err.Error() })
+			return
+		}
+		text := strings.TrimSpace(string(data))
+		a.runOnUI(func() { a.rosterInput = text })
+	}()
 }
 
 func (a *App) buildSettingsNetworkPage(c *ui.Context, pal theme.Palette) {

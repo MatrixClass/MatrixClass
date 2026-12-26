@@ -78,6 +78,7 @@ type App struct {
 
 	studentID   string
 	studentNo   string
+	hostName    string // hostname; the device name falls back to it
 	machineName string
 	channel     string
 	dark        bool
@@ -108,6 +109,9 @@ type App struct {
 	checkInClass        string
 	checkInName         string
 	checkInSubmitted    bool
+	checkInRoster       []core.RosterEntry
+	checkInPick         int
+	checkInManual       bool
 	homeworkPath        string
 	homeworkSubmitting  bool
 	homeworkQueue       []string
@@ -132,6 +136,7 @@ type App struct {
 	exitPasswordSetup   bool
 	passwordMode        string
 	channelInput        string
+	deviceNameInput     string
 	settingsError       string
 	trust               *transport.FileTrust
 	trustInput          string
@@ -219,7 +224,9 @@ func New(opts Options) *App {
 		opts:              opts.Services,
 		studentID:         opts.StudentID,
 		studentNo:         opts.StudentNo,
+		hostName:          opts.MachineName,
 		machineName:       opts.MachineName,
+		checkInPick:       -1,
 		channel:           opts.Channel,
 		dark:              opts.Dark,
 		exitPasswordPath:  opts.ExitPasswordPath,
@@ -251,6 +258,7 @@ func New(opts Options) *App {
 	}
 	app.loadNetworkConfig()
 	app.loadUpdateSource()
+	app.loadDeviceName()
 	_ = app.exitPasswordStore.MigrateLegacy()
 	app.exitPasswordHash = app.loadExitPasswordHash()
 	if configured := app.loadChannel(); configured != "" {
@@ -476,6 +484,8 @@ func (a *App) OpenMode(m int) {
 		}
 	} else if m == ModeCheckIn {
 		a.checkInSubmitted = false
+		a.checkInPick = -1
+		a.checkInManual = len(a.checkInRoster) == 0
 	}
 	w := a.win
 	a.mu.Unlock()

@@ -140,7 +140,7 @@ func (rt *Runtime) wireHandlers() {
 		env, err := protocol.NewEnvelope(protocol.MsgStudentRegister, rt.studentID, core.StudentInfo{
 			ID:          rt.studentID,
 			StudentNo:   rt.studentNo,
-			MachineName: rt.machineName,
+			MachineName: rt.App.MachineName(),
 			MAC:         mac,
 			Channel:     channel,
 			Status:      core.StatusOnline,
@@ -314,6 +314,12 @@ func (rt *Runtime) wireHandlers() {
 				_ = rt.Control.InjectInput(ev)
 			}
 		case protocol.MsgCheckInStart:
+			var req struct {
+				Roster []core.RosterEntry `json:"roster"`
+			}
+			if err := json.Unmarshal(env.Payload, &req); err == nil {
+				rt.App.SetCheckInRoster(req.Roster)
+			}
 			rt.App.OpenMode(student.ModeCheckIn)
 		case protocol.MsgExamPublish:
 			var paper core.ExamPaper

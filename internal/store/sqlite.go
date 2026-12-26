@@ -35,6 +35,7 @@ type TeacherSettings struct {
 	BlockedApps        string
 	AllowedApps        string
 	BlockedSites       string
+	Roster             string
 	LockMessage        string
 	// LockOnDisconnect is the optional teacher policy that locks a student
 	// screen once it has not heard from the teacher for LockOnDisconnectAfter
@@ -113,6 +114,7 @@ CREATE TABLE IF NOT EXISTS teacher_settings (
 	blocked_apps TEXT NOT NULL DEFAULT '',
 	allowed_apps TEXT NOT NULL DEFAULT '',
 	blocked_sites TEXT NOT NULL DEFAULT '',
+	roster TEXT NOT NULL DEFAULT '',
 	lock_message TEXT NOT NULL DEFAULT '',
 	lock_on_disconnect INTEGER NOT NULL DEFAULT 0,
 	lock_on_disconnect_after INTEGER NOT NULL DEFAULT 10,
@@ -134,6 +136,7 @@ CREATE TABLE IF NOT EXISTS groups (
 CREATE TABLE IF NOT EXISTS students (
 	id TEXT PRIMARY KEY,
 	class_name TEXT NOT NULL DEFAULT '',
+	name TEXT NOT NULL DEFAULT '',
 	student_no TEXT NOT NULL DEFAULT '',
 	machine_name TEXT NOT NULL DEFAULT '',
 	mac TEXT NOT NULL DEFAULT '',
@@ -178,6 +181,7 @@ CREATE TABLE IF NOT EXISTS exam_reopened (
 	// Safe migrations for existing databases created prior to auth columns.
 	_, _ = s.db.Exec(`ALTER TABLE teacher_settings ADD COLUMN auth_username TEXT NOT NULL DEFAULT 'admin'`)
 	_, _ = s.db.Exec(`ALTER TABLE students ADD COLUMN class_name TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE students ADD COLUMN name TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE teacher_settings ADD COLUMN auth_password_hash TEXT NOT NULL DEFAULT ''`)
 	for column, definition := range map[string]string{
 		"fingerprint_enabled":      "INTEGER NOT NULL DEFAULT 0",
@@ -187,6 +191,7 @@ CREATE TABLE IF NOT EXISTS exam_reopened (
 		"lock_on_disconnect_after": "INTEGER NOT NULL DEFAULT 10",
 		"verify_signatures":        "INTEGER NOT NULL DEFAULT 0",
 		"restart_on_give_up":       "INTEGER NOT NULL DEFAULT 0",
+		"roster":                   "TEXT NOT NULL DEFAULT ''",
 	} {
 		var exists int
 		if err := s.db.QueryRow(`SELECT count(*) FROM pragma_table_info('teacher_settings') WHERE name=?`, column).Scan(&exists); err != nil {
@@ -216,13 +221,13 @@ func (s *Store) LoadSettings() (TeacherSettings, bool, error) {
 	var out TeacherSettings
 	var useMcast, dark, spkMuted, micMuted, lockOnDisconnect, verifySignatures, restartOnGiveUp int
 	row := s.db.QueryRow(`SELECT channel, auth_username, auth_password_hash, use_multicast, dark, collect_save_dir, monitor_fps, monitor_qual,
-		speaker_volume, mic_volume, speaker_muted, mic_muted, policy_mode, blocked_apps, allowed_apps, blocked_sites, lock_message, fingerprint_enabled, disable_update_check, update_prefix,
+		speaker_volume, mic_volume, speaker_muted, mic_muted, policy_mode, blocked_apps, allowed_apps, blocked_sites, roster, lock_message, fingerprint_enabled, disable_update_check, update_prefix,
 		lock_on_disconnect, lock_on_disconnect_after, verify_signatures, restart_on_give_up
 		FROM teacher_settings WHERE id = 1`)
 	err := row.Scan(
 		&out.Channel, &out.AuthUsername, &out.AuthPasswordHash, &useMcast, &dark, &out.CollectSaveDir, &out.MonitorFPS, &out.MonitorQual,
 		&out.SpeakerVolume, &out.MicVolume, &spkMuted, &micMuted,
-		&out.PolicyMode, &out.BlockedApps, &out.AllowedApps, &out.BlockedSites, &out.LockMessage, &out.FingerprintEnabled, &out.DisableUpdateCheck, &out.UpdatePrefix,
+		&out.PolicyMode, &out.BlockedApps, &out.AllowedApps, &out.BlockedSites, &out.Roster, &out.LockMessage, &out.FingerprintEnabled, &out.DisableUpdateCheck, &out.UpdatePrefix,
 		&lockOnDisconnect, &out.LockOnDisconnectAfter, &verifySignatures, &restartOnGiveUp,
 	)
 	if err == sql.ErrNoRows {
@@ -253,9 +258,9 @@ func (s *Store) SaveSettings(cfg TeacherSettings) error {
 	_, err := s.db.Exec(`INSERT INTO teacher_settings (
 		id, channel, auth_username, auth_password_hash, use_multicast, dark, collect_save_dir, monitor_fps, monitor_qual,
 		speaker_volume, mic_volume, speaker_muted, mic_muted,
-		policy_mode, blocked_apps, allowed_apps, blocked_sites, lock_message, fingerprint_enabled, disable_update_check, update_prefix,
+		policy_mode, blocked_apps, allowed_apps, blocked_sites, roster, lock_message, fingerprint_enabled, disable_update_check, update_prefix,
 		lock_on_disconnect, lock_on_disconnect_after, verify_signatures, restart_on_give_up, updated_at
-	) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(id) DO UPDATE SET
 		channel=excluded.channel,
 		auth_username=excluded.auth_username,
@@ -276,6 +281,7 @@ func (s *Store) SaveSettings(cfg TeacherSettings) error {
 		blocked_apps=excluded.blocked_apps,
 		allowed_apps=excluded.allowed_apps,
 		blocked_sites=excluded.blocked_sites,
+		roster=excluded.roster,
 		lock_message=excluded.lock_message,
 		lock_on_disconnect=excluded.lock_on_disconnect,
 		lock_on_disconnect_after=excluded.lock_on_disconnect_after,
@@ -285,7 +291,7 @@ func (s *Store) SaveSettings(cfg TeacherSettings) error {
 		cfg.Channel, cfg.AuthUsername, cfg.AuthPasswordHash, boolToInt(cfg.UseMulticast), boolToInt(cfg.Dark), cfg.CollectSaveDir,
 		cfg.MonitorFPS, cfg.MonitorQual, cfg.SpeakerVolume, cfg.MicVolume,
 		boolToInt(cfg.SpeakerMuted), boolToInt(cfg.MicMuted),
-		cfg.PolicyMode, cfg.BlockedApps, cfg.AllowedApps, cfg.BlockedSites, cfg.LockMessage, boolToInt(cfg.FingerprintEnabled),
+		cfg.PolicyMode, cfg.BlockedApps, cfg.AllowedApps, cfg.BlockedSites, cfg.Roster, cfg.LockMessage, boolToInt(cfg.FingerprintEnabled),
 		boolToInt(cfg.DisableUpdateCheck), cfg.UpdatePrefix,
 		boolToInt(cfg.LockOnDisconnect), cfg.LockOnDisconnectAfter, boolToInt(cfg.VerifySignatures), boolToInt(cfg.RestartOnGiveUp), time.Now().UnixMilli(),
 	)
@@ -375,10 +381,11 @@ func (s *Store) UpsertStudent(st core.StudentInfo) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.Exec(`INSERT INTO students (id, class_name, student_no, machine_name, mac, group_id, seat_row, seat_col, checked_in, last_seen)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := s.db.Exec(`INSERT INTO students (id, class_name, name, student_no, machine_name, mac, group_id, seat_row, seat_col, checked_in, last_seen)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			class_name=excluded.class_name,
+			name=excluded.name,
 			student_no=excluded.student_no,
 			machine_name=excluded.machine_name,
 			mac=excluded.mac,
@@ -387,7 +394,7 @@ func (s *Store) UpsertStudent(st core.StudentInfo) error {
 			seat_col=excluded.seat_col,
 			checked_in=excluded.checked_in,
 			last_seen=excluded.last_seen`,
-		st.ID, st.ClassName, st.StudentNo, st.MachineName, st.MAC, st.GroupID, st.Seat.Row, st.Seat.Col,
+		st.ID, st.ClassName, st.Name, st.StudentNo, st.MachineName, st.MAC, st.GroupID, st.Seat.Row, st.Seat.Col,
 		boolToInt(st.CheckedIn), st.LastSeen.UnixMilli(),
 	)
 	return err
@@ -396,7 +403,7 @@ func (s *Store) UpsertStudent(st core.StudentInfo) error {
 func (s *Store) LoadStudents() ([]core.StudentInfo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(`SELECT id, class_name, student_no, machine_name, mac, group_id, seat_row, seat_col, checked_in, last_seen FROM students`)
+	rows, err := s.db.Query(`SELECT id, class_name, name, student_no, machine_name, mac, group_id, seat_row, seat_col, checked_in, last_seen FROM students`)
 	if err != nil {
 		return nil, err
 	}
@@ -406,7 +413,7 @@ func (s *Store) LoadStudents() ([]core.StudentInfo, error) {
 		var st core.StudentInfo
 		var checkedIn int
 		var lastSeenMs int64
-		if err := rows.Scan(&st.ID, &st.ClassName, &st.StudentNo, &st.MachineName, &st.MAC, &st.GroupID, &st.Seat.Row, &st.Seat.Col, &checkedIn, &lastSeenMs); err != nil {
+		if err := rows.Scan(&st.ID, &st.ClassName, &st.Name, &st.StudentNo, &st.MachineName, &st.MAC, &st.GroupID, &st.Seat.Row, &st.Seat.Col, &checkedIn, &lastSeenMs); err != nil {
 			continue
 		}
 		st.CheckedIn = checkedIn != 0

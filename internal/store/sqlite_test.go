@@ -35,6 +35,7 @@ func TestSQLiteStoreRoundTrip(t *testing.T) {
 		BlockedApps:      "steam.exe",
 		AllowedApps:      "code.exe",
 		BlockedSites:     "game.com",
+		Roster:           "202601,张三,计算机1班",
 		LockMessage:      "专注听讲",
 	}
 	if err := s.SaveSettings(cfg); err != nil {
@@ -47,7 +48,7 @@ func TestSQLiteStoreRoundTrip(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("LoadSettings: ok=%v err=%v", ok, err)
 	}
-	if gotCfg.Channel != "5" || gotCfg.AuthUsername != "teacher01" || gotCfg.AuthPasswordHash != "abcd1234" || !gotCfg.Dark || !gotCfg.MicMuted || gotCfg.SpeakerVolume != 65 {
+	if gotCfg.Channel != "5" || gotCfg.AuthUsername != "teacher01" || gotCfg.AuthPasswordHash != "abcd1234" || !gotCfg.Dark || !gotCfg.MicMuted || gotCfg.SpeakerVolume != 65 || gotCfg.Roster != "202601,张三,计算机1班" {
 		t.Fatalf("unexpected loaded settings: %+v", gotCfg)
 	}
 	recent, err := s.ListRecentChannels(5)
@@ -64,12 +65,12 @@ func TestSQLiteStoreRoundTrip(t *testing.T) {
 		t.Fatalf("LoadGroups: %+v err=%v", gotGroups, err)
 	}
 
-	st := core.StudentInfo{ID: "stu-1", StudentNo: "202601", MachineName: "PC-01", Seat: core.SeatPos{Row: 1, Col: 2}, LastSeen: time.Now()}
+	st := core.StudentInfo{ID: "stu-1", ClassName: "计算机1班", Name: "张三", StudentNo: "202601", MachineName: "PC-01", Seat: core.SeatPos{Row: 1, Col: 2}, LastSeen: time.Now()}
 	if err := s.UpsertStudent(st); err != nil {
 		t.Fatalf("UpsertStudent: %v", err)
 	}
 	gotStu, err := s.LoadStudents()
-	if err != nil || len(gotStu) != 1 || gotStu[0].MachineName != "PC-01" || gotStu[0].Status != core.StatusOffline {
+	if err != nil || len(gotStu) != 1 || gotStu[0].MachineName != "PC-01" || gotStu[0].Status != core.StatusOffline || gotStu[0].Name != "张三" || gotStu[0].ClassName != "计算机1班" {
 		t.Fatalf("LoadStudents: %+v err=%v", gotStu, err)
 	}
 

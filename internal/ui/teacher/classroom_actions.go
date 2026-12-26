@@ -291,7 +291,13 @@ func (a *App) StartCheckIn() {
 	}
 	a.checkInActive = true
 	a.statusNote = "已发起课堂点名签到，等待学生提交"
-	a.sendControlEnvelope(protocol.MsgCheckInStart, map[string]any{"channel": a.channel}, nil)
+	a.sendControlEnvelope(protocol.MsgCheckInStart, map[string]any{"channel": a.channel, "roster": a.rosterEntries()}, nil)
+}
+
+// rosterEntries is the class roster parsed from the settings text; it rides on
+// every check-in start so the student can pick themselves from the list.
+func (a *App) rosterEntries() []core.RosterEntry {
+	return core.ParseRoster(a.rosterInput)
 }
 
 func (a *App) ApproveHandRaise(studentID string) {
@@ -668,7 +674,7 @@ func (a *App) RemindUncheckedStudents() {
 	for _, st := range sum.Pending {
 		ids = append(ids, st.ID)
 	}
-	a.sendControlEnvelope(protocol.MsgCheckInStart, map[string]any{"channel": a.channel}, ids)
+	a.sendControlEnvelope(protocol.MsgCheckInStart, map[string]any{"channel": a.channel, "roster": a.rosterEntries()}, ids)
 	a.statusNote = fmt.Sprintf("已向 %d 台未签到学生重新推送点名窗口", len(ids))
 	a.Invalidate()
 }

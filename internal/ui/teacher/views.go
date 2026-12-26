@@ -233,7 +233,7 @@ func (a *App) buildSeatCard(c *ui.Context, pal theme.Palette, st core.StudentInf
 
 	card := ui.Column(c).Key("seat-"+st.ID).FillWidth().MinWidth(seatCardMinWidth).Padding(10).Gap(6).Radius(4).
 		Background(bg).Border(borderW, border).Focusable().
-		Label(fmt.Sprintf("%s %s", st.MachineName, st.StudentNo))
+		Label(fmt.Sprintf("%s %s", st.MachineName, studentInfoLine(st)))
 	if offline {
 		card.Opacity(0.45)
 	}
@@ -250,8 +250,8 @@ func (a *App) buildSeatCard(c *ui.Context, pal theme.Palette, st core.StudentInf
 			ui.Image(c, theme.IconSeat).Size(24, 24)
 			ui.Column(c).Grow(1).Gap(1).Children(func() {
 				ui.Text(c, st.MachineName).FontSize(13).Bold().SingleLine()
-				if st.StudentNo != "" {
-					ui.Text(c, "编号 "+st.StudentNo).FontSize(11).TextColor(pal.TextMuted).SingleLine()
+				if info := studentInfoLine(st); info != "" {
+					ui.Text(c, info).FontSize(11).TextColor(pal.TextMuted).SingleLine()
 				}
 			})
 			if handUp {
@@ -542,6 +542,21 @@ func (a *App) buildCheckInCard(c *ui.Context, pal theme.Palette) {
 			}
 		})
 	})
+}
+
+// studentInfoLine is the checked-in identity shown under the machine name.
+func studentInfoLine(st core.StudentInfo) string {
+	var parts []string
+	if st.Name != "" {
+		parts = append(parts, st.Name)
+	}
+	if st.StudentNo != "" {
+		parts = append(parts, st.StudentNo)
+	}
+	if st.ClassName != "" {
+		parts = append(parts, st.ClassName)
+	}
+	return strings.Join(parts, " · ")
 }
 
 // checkInNameList renders up to four machine names so the card stays one line
