@@ -12,6 +12,22 @@ import (
 	"nexlab/internal/ui/theme"
 )
 
+// DismissClass clears the check-in identity and roster the teacher ended so
+// the next lesson's manual form starts empty.
+func (a *App) DismissClass() {
+	a.mu.Lock()
+	a.checkInSubmitted = false
+	a.checkInClass, a.checkInName, a.checkInNo = "", "", ""
+	a.checkInRoster, a.checkInPick, a.checkInManual = nil, -1, false
+	inCheckIn := a.mode == ModeCheckIn
+	a.mu.Unlock()
+	if inCheckIn {
+		a.OpenMode(ModeBar)
+	} else {
+		a.Invalidate()
+	}
+}
+
 // SetCheckInRoster stores the class roster the teacher pushed with the check-in
 // start message; an empty roster means the student types their details.
 func (a *App) SetCheckInRoster(entries []core.RosterEntry) {

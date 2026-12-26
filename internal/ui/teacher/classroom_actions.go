@@ -655,6 +655,27 @@ func (a *App) EndCheckIn() {
 	a.Invalidate()
 }
 
+// DismissClass ends the lesson: every student's checked-in identity is wiped
+// and persisted so the next class starts anonymous.
+func (a *App) DismissClass() {
+	a.checkInActive = false
+	if a.opts.Classroom != nil {
+		for _, st := range a.opts.Classroom.ListStudents() {
+			if st.Name == "" && st.StudentNo == "" && st.ClassName == "" && !st.CheckedIn {
+				continue
+			}
+			st.Name, st.StudentNo, st.ClassName, st.CheckedIn = "", "", "", false
+			a.opts.Classroom.UpsertStudent(st)
+			if a.store != nil {
+				_ = a.store.UpsertStudent(st)
+			}
+		}
+	}
+	a.sendControlEnvelope(protocol.MsgClassDismiss, nil, nil)
+	a.statusNote = "已下课：已清空本次签到的姓名、学号和班级"
+	a.Invalidate()
+}
+
 // RemindUncheckedStudents re-pushes the check-in window to the machines that
 // have not confirmed yet. Offline machines are skipped (they cannot answer),
 // and a single message covers all of them so a 60-seat room is not flooded.

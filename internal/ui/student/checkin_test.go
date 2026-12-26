@@ -69,6 +69,30 @@ func TestStudentCheckInPicksFromRosterAndFallsBackToManual(t *testing.T) {
 	}
 }
 
+func TestStudentDismissClassClearsCheckInState(t *testing.T) {
+	app := newTestStudentApp()
+	defer app.Close()
+	app.SetCheckInRoster([]core.RosterEntry{{StudentNo: "20260101", Name: "张三", ClassName: "计算机1班"}})
+	app.OpenMode(ModeCheckIn)
+	app.mu.Lock()
+	app.checkInPick = 0
+	app.mu.Unlock()
+	app.SubmitCheckIn()
+	if !app.CheckInSubmitted() {
+		t.Fatal("roster pick must check in")
+	}
+
+	app.DismissClass()
+
+	if app.CheckInSubmitted() || app.checkInName != "" || app.checkInClass != "" || app.checkInNo != "" || len(app.checkInRoster) != 0 {
+		t.Fatalf("check-in state survived dismiss: submitted=%v name=%q class=%q no=%q roster=%d",
+			app.CheckInSubmitted(), app.checkInName, app.checkInClass, app.checkInNo, len(app.checkInRoster))
+	}
+	if app.Mode() != ModeBar {
+		t.Fatalf("mode = %d, want the floating bar", app.Mode())
+	}
+}
+
 func TestStudentDeviceNameSettingOverridesHostname(t *testing.T) {
 	dir := t.TempDir()
 	opts := Options{

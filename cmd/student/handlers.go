@@ -342,6 +342,8 @@ func (rt *Runtime) wireHandlers() {
 				rt.App.SetCheckInRoster(req.Roster)
 			}
 			rt.App.OpenMode(student.ModeCheckIn)
+		case protocol.MsgClassDismiss:
+			rt.App.DismissClass()
 		case protocol.MsgExamPublish:
 			var paper core.ExamPaper
 			if err := json.Unmarshal(env.Payload, &paper); err == nil {

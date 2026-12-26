@@ -540,6 +540,9 @@ func (a *App) buildCheckInCard(c *ui.Context, pal theme.Palette) {
 					a.StartCheckIn()
 				}
 			}
+			if ui.Button(c, "下课").Padding(2, 8).Tooltip("结束本次签到并清空学生姓名、学号、班级").Clicked() {
+				a.DismissClass()
+			}
 		})
 	})
 }

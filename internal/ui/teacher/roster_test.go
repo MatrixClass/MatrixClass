@@ -2,8 +2,11 @@ package teacher
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"nexlab/internal/store"
 
 	"github.com/egoist/mygo/ui"
 
@@ -36,6 +39,61 @@ func TestCheckInStartCarriesTheClassRoster(t *testing.T) {
 	}
 	if len(roster) != 2 || roster[0].Name != "张三" || roster[0].ClassName != "计算机1班" || roster[1].StudentNo != "20260102" {
 		t.Fatalf("check-in start roster = %+v", roster)
+	}
+}
+
+func TestDismissClassClearsCheckedInIdentity(t *testing.T) {
+	app, tr, room := newCheckInApp(t)
+	db, err := store.Open(filepath.Join(t.TempDir(), "teacher.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer db.Close()
+	app.store = db
+	app.StartCheckIn()
+	room.SubmitCheckIn("stu-01", "张三", "20260101")
+	for _, st := range room.ListStudents() {
+		if st.ID == "stu-01" {
+			st.ClassName = "计算机1班"
+			room.UpsertStudent(st)
+			if err := db.UpsertStudent(st); err != nil {
+				t.Fatalf("UpsertStudent: %v", err)
+			}
+		}
+	}
+
+	app.DismissClass()
+
+	if app.checkInActive {
+		t.Fatal("dismiss must end the check-in round")
+	}
+	for _, st := range room.ListStudents() {
+		if st.Name != "" || st.StudentNo != "" || st.ClassName != "" || st.CheckedIn {
+			t.Fatalf("student not anonymous after dismiss: %+v", st)
+		}
+	}
+	persisted, err := db.LoadStudents()
+	if err != nil {
+		t.Fatalf("LoadStudents: %v", err)
+	}
+	for _, st := range persisted {
+		if st.Name != "" || st.StudentNo != "" || st.ClassName != "" {
+			t.Fatalf("cleared identity came back from storage: %+v", st)
+		}
+	}
+
+	sent := false
+	deadline := time.Now().Add(2 * time.Second)
+	for !sent && time.Now().Before(deadline) {
+		for _, env := range tr.Broadcasts() {
+			if env.Type == protocol.MsgClassDismiss {
+				sent = true
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !sent {
+		t.Fatal("students were not told the class was dismissed")
 	}
 }
 
