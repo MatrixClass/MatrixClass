@@ -680,11 +680,13 @@ func matchName(procNorm, patNorm string) bool {
 }
 
 // signatureCacheEntry lets repeated enforcement passes (every 2s) reuse the
-// Authenticode verdict; a replaced or modified file invalidates it.
+// Authenticode verdict; a replaced or modified file invalidates it. changeTime
+// is the NTFS change time on Windows, which SetFileTime cannot restore.
 type signatureCacheEntry struct {
-	size  int64
-	mtime time.Time
-	valid bool
+	size       int64
+	mtime      time.Time
+	changeTime int64
+	valid      bool
 }
 
 // isBlocked adds the optional Authenticode requirement on top of pattern
@@ -712,10 +714,11 @@ func (p *PolicyEnforcer) signatureTrusted(path string) bool {
 	if err != nil {
 		return false
 	}
+	changeTime := fileChangeTime(path)
 	p.sigMu.Lock()
 	cached, ok := p.sigCache[path]
 	p.sigMu.Unlock()
-	if ok && cached.size == info.Size() && cached.mtime.Equal(info.ModTime()) {
+	if ok && cached.size == info.Size() && cached.mtime.Equal(info.ModTime()) && cached.changeTime == changeTime {
 		return cached.valid
 	}
 	sig, verifyErr := p.verifySig(path)
@@ -730,7 +733,7 @@ func (p *PolicyEnforcer) signatureTrusted(path string) bool {
 		valid = sig.Valid
 	}
 	p.sigMu.Lock()
-	p.sigCache[path] = signatureCacheEntry{size: info.Size(), mtime: info.ModTime(), valid: valid}
+	p.sigCache[path] = signatureCacheEntry{size: info.Size(), mtime: info.ModTime(), changeTime: changeTime, valid: valid}
 	p.sigMu.Unlock()
 	return valid
 }

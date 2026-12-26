@@ -761,10 +761,10 @@ func TestUniqueReceivePathReusesIdenticalExistingFile(t *testing.T) {
 	if err := os.WriteFile(destPath, payload, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := uniqueReceivePath(destPath, int64(len(payload)), sha256Hex(payload)); got != destPath {
-		t.Fatalf("identical file path = %q, want %q", got, destPath)
+	if got, identical := uniqueReceivePath(destPath, int64(len(payload)), sha256Hex(payload)); got != destPath || !identical {
+		t.Fatalf("identical file = %q identical=%v, want %q true", got, identical, destPath)
 	}
-	if got := uniqueReceivePath(destPath, int64(len(payload)), sha256Hex([]byte("other"))); got != filepath.Join(dir, "same (2).txt") {
-		t.Fatalf("conflicting file path = %q", got)
+	if got, identical := uniqueReceivePath(destPath, int64(len(payload)), sha256Hex([]byte("other"))); got != filepath.Join(dir, "same (2).txt") || identical {
+		t.Fatalf("conflicting file = %q identical=%v", got, identical)
 	}
 }

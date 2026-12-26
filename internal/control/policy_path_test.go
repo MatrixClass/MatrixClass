@@ -160,3 +160,55 @@ func TestLinuxProcessInspectorReportsPath(t *testing.T) {
 		t.Skip("own process not listed")
 	}
 }
+
+func TestSignatureCacheMissesAfterReplacementWithSameSizeAndMtime(t *testing.T) {
+	if fileChangeTime(".") == 0 {
+		t.Skip("platform has no change time; cache is size+mtime only")
+	}
+	dir := t.TempDir()
+	app := filepath.Join(dir, "app.exe")
+	if err := os.WriteFile(app, []byte("signed!!"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdict := SignatureInfo{Signed: true, Valid: true}
+	calls := 0
+	inspector := &mockProcessInspector{procs: []ProcessInfo{{PID: 7, Name: "app.exe", Path: app}}}
+	enforcer := NewPolicyEnforcer(PolicyOptions{
+		Inspector: inspector,
+		SelfPID:   999,
+		VerifySignature: func(string) (SignatureInfo, error) {
+			calls++
+			return verdict, nil
+		},
+	})
+	enforcer.ApplyRule(core.PolicyRule{Mode: PolicyModeWhitelist, AllowedApps: []string{app}, VerifySignatures: true})
+	enforcer.EnforceProcessesOnce()
+	if calls != 1 || len(inspector.terminated) != 0 {
+		t.Fatalf("first pass: calls=%d terminated=%v", calls, inspector.terminated)
+	}
+
+	// Replace the binary with the same size and restore its mtime: only the
+	// NTFS change time still tells the two apart.
+	verdict = SignatureInfo{Signed: true, Valid: false}
+	if err := os.WriteFile(app, []byte("malware!"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(app, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) {
+		t.Skipf("size/mtime not restored exactly: %d/%v vs %d/%v", after.Size(), after.ModTime(), info.Size(), info.ModTime())
+	}
+	enforcer.EnforceProcessesOnce()
+	if calls != 2 || len(inspector.terminated) != 1 {
+		t.Fatalf("replaced file reused the cached verdict: calls=%d terminated=%v", calls, inspector.terminated)
+	}
+}

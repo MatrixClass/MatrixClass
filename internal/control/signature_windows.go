@@ -42,6 +42,33 @@ type catalogInfo struct {
 	CatalogFile [260]uint16
 }
 
+// fileChangeTime returns the NTFS change time (100ns ticks) of path, or 0 when
+// it cannot be read. SetFileTime cannot set it, so replacing a whitelisted
+// binary and restoring its size and mtime still misses the signature cache.
+func fileChangeTime(path string) int64 {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return 0
+	}
+	h, err := windows.CreateFile(p, windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return 0
+	}
+	defer windows.CloseHandle(h)
+	var info struct {
+		CreationTime   int64
+		LastAccessTime int64
+		LastWriteTime  int64
+		ChangeTime     int64
+		FileAttributes uint32
+	}
+	if err := windows.GetFileInformationByHandleEx(h, windows.FileBasicInfo, (*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
+		return 0
+	}
+	return info.ChangeTime
+}
+
 // verifyCatalog checks whether the file is a member of a system catalog signed
 // by a trusted publisher. Windows' own binaries (cmd.exe, notepad.exe, …) are
 // catalog-signed instead of carrying an embedded signature, so WinVerifyTrust

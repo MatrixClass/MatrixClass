@@ -1005,8 +1005,9 @@ func (s *Service) receiveOffer(ctx context.Context, stream io.ReadWriter, offer 
 	// different content (for example a second upload with the same name).
 	// Identical content is still treated as a full-resume hit so retries stay
 	// idempotent. Teacher file distribution keeps its update-in-place behavior.
+	identical := false
 	if dir == core.TransferSubmit {
-		destPath = uniqueReceivePath(destPath, offer.TotalBytes, offer.SHA256)
+		destPath, identical = uniqueReceivePath(destPath, offer.TotalBytes, offer.SHA256)
 	}
 	task := s.newTask(dir, offer.FileName, destPath, offer.RemotePath, offer.TotalBytes, offer.SHA256, offer.StudentID, offer.AutoOpen)
 	// Bind the receive task so CancelTask (or parent cancellation) interrupts
@@ -1025,7 +1026,14 @@ func (s *Service) receiveOffer(ctx context.Context, stream io.ReadWriter, offer 
 
 	// If complete file already exists and matches SHA-256, skip transfer via full resume offset.
 	if offer.SHA256 != "" {
-		if existingSize, existingHash, err := inspectFileSHA256(destPath); err == nil && existingSize == offer.TotalBytes && strings.EqualFold(existingHash, offer.SHA256) {
+		existingHash := ""
+		if identical {
+			// uniqueReceivePath already compared the file and found it identical.
+			existingHash = offer.SHA256
+		} else if size, hash, err := inspectFileSHA256(destPath); err == nil && size == offer.TotalBytes && strings.EqualFold(hash, offer.SHA256) {
+			existingHash = hash
+		}
+		if existingHash != "" {
 			if err := s.sendAckResume(stream, offer.TaskID, offer.TotalBytes); err != nil {
 				s.updateTask(task, 0, "failed", err.Error())
 				return cloneTask(task), err
@@ -1266,11 +1274,12 @@ func closeStreamOnCancel(ctx context.Context, stream any) func() {
 	return func() { stop() }
 }
 
-// uniqueReceivePath returns path when no file exists there, the same path when
-// an existing regular file already has the offered size and SHA-256 (so the
-// caller can skip the transfer), or the first free "name (N).ext" variant when
-// the name is taken by different content.
-func uniqueReceivePath(path string, size int64, sha256Hex string) string {
+// uniqueReceivePath returns path when no file exists there, the same path with
+// identical=true when an existing regular file already has the offered size and
+// SHA-256 (so the caller can skip the transfer without hashing the file
+// again), or the first free "name (N).ext" variant when the name is taken by
+// different content.
+func uniqueReceivePath(path string, size int64, sha256Hex string) (string, bool) {
 	ext := filepath.Ext(path)
 	stem := strings.TrimSuffix(path, ext)
 	for n := 1; ; n++ {
@@ -1280,15 +1289,12 @@ func uniqueReceivePath(path string, size int64, sha256Hex string) string {
 		}
 		info, err := os.Stat(candidate)
 		if err != nil {
-			if os.IsNotExist(err) {
-				return candidate
-			}
 			// Let the caller surface permission and other stat errors.
-			return candidate
+			return candidate, false
 		}
 		if info.Mode().IsRegular() && sha256Hex != "" && info.Size() == size {
 			if existingSize, existingHash, err := inspectFileSHA256(candidate); err == nil && existingSize == size && strings.EqualFold(existingHash, sha256Hex) {
-				return candidate
+				return candidate, true
 			}
 		}
 	}

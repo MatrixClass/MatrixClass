@@ -7,3 +7,6 @@ package control
 func verifyExecutable(string) (SignatureInfo, error) {
 	return SignatureInfo{}, ErrSignatureUnsupported
 }
+
+// fileChangeTime has no meaning here: the cache key is size+mtime only.
+func fileChangeTime(string) int64 { return 0 }
