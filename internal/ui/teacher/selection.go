@@ -279,7 +279,38 @@ func (a *App) drawMarqueeOverlay(c *ui.Context, pal theme.Palette, scrollBounds 
 		Border(1, pal.Accent).Radius(2)
 }
 
+type renameEntry struct {
+	id    string
+	label string
+	orig  string
+	input string
+}
+
 func (a *App) buildRenameModal(c *ui.Context, pal theme.Palette) {
+	if len(a.renameBatch) > 0 {
+		ui.Column(c).Width(420).Background(pal.Canvas).Border(1, pal.CardBorder).Radius(4).Padding(16).Gap(10).Children(func() {
+			ui.Text(c, fmt.Sprintf("批量修改设备名称（%d 台）", len(a.renameBatch))).FontSize(15).Bold()
+			ui.Text(c, "每台设备单独填写新名称，留空或未改动的保持不变。").FontSize(11).TextColor(pal.TextMuted)
+			ui.Scroll(c).FillWidth().Height(280).Gap(8).ScrollbarAxes(false, true).Scrollbars(true).KeepScrollbars(true).Children(func() {
+				for i := range a.renameBatch {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+						ui.Text(c, a.renameBatch[i].label).FontSize(12).Width(150)
+						ui.TextInput(c, &a.renameBatch[i].input).Grow(1).Placeholder("新名称")
+					})
+				}
+			})
+			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
+				if ui.Button(c, "取消").Clicked() {
+					a.renameBatch = nil
+					a.renameOpen = false
+				}
+				if ui.PrimaryButton(c, "确定").Clicked() {
+					a.applyBatchRename()
+				}
+			})
+		})
+		return
+	}
 	ui.Column(c).Width(380).Background(pal.Canvas).Border(1, pal.CardBorder).Radius(4).Padding(16).Gap(10).Children(func() {
 		ui.Text(c, "修改设备名称").FontSize(15).Bold()
 		ui.Text(c, "学生端保存后立即生效，并作为教师端设备列表显示的名称。").FontSize(11).TextColor(pal.TextMuted)
@@ -305,6 +336,14 @@ func (a *App) applyDeviceRename() {
 		return
 	}
 	a.renameOpen = false
+	a.renameDevice(target, name)
+	a.statusNote = "已修改设备名称: " + name
+	a.Invalidate()
+}
+
+// renameDevice pushes the new name to one student and updates the local record
+// so the card reflects it before the re-register.
+func (a *App) renameDevice(target, name string) {
 	a.sendControlEnvelope(protocol.MsgDeviceRename, map[string]any{"name": name}, []string{target})
 	if a.opts.Classroom != nil {
 		for _, st := range a.opts.Classroom.ListStudents() {
@@ -319,7 +358,48 @@ func (a *App) applyDeviceRename() {
 			break
 		}
 	}
-	a.statusNote = "已修改设备名称: " + name
+}
+
+// openBatchRename opens the per-device rename list for the selected students.
+// Offline ones are left out: the name would revert when they reconnect.
+func (a *App) openBatchRename(targets []string) {
+	a.renameBatch = nil
+	for _, id := range targets {
+		for _, st := range a.listStudents() {
+			if st.ID != id || st.Status == core.StatusOffline {
+				continue
+			}
+			label := st.MachineName
+			if st.IP != "" {
+				label += " · " + st.IP
+			}
+			a.renameBatch = append(a.renameBatch, renameEntry{id: st.ID, label: label, orig: st.MachineName, input: st.MachineName})
+		}
+	}
+	if len(a.renameBatch) == 0 {
+		a.statusNote = "所选设备均离线，无法修改名称"
+		return
+	}
+	a.renameOpen = true
+}
+
+func (a *App) applyBatchRename() {
+	changed := 0
+	for _, e := range a.renameBatch {
+		name := strings.TrimSpace(e.input)
+		if name == "" || name == e.orig {
+			continue
+		}
+		a.renameDevice(e.id, name)
+		changed++
+	}
+	a.renameBatch = nil
+	a.renameOpen = false
+	if changed == 0 {
+		a.statusNote = "没有设备名称需要修改"
+	} else {
+		a.statusNote = fmt.Sprintf("已修改 %d 台设备名称", changed)
+	}
 	a.Invalidate()
 }
 
@@ -344,6 +424,9 @@ func (a *App) attachStudentContextMenu(elem ui.Element, st core.StudentInfo) {
 		if m.Item(prefix + "屏幕广播").Chosen() {
 			a.startTargetedBroadcast(targets)
 		}
+		if batch && m.Item(prefix+"修改设备名称...").Chosen() {
+			a.openBatchRename(targets)
+		}
 		if !batch {
 			if m.Item("远程控制").Chosen() {
 				a.StartRemoteControl(st.ID)
@@ -354,6 +437,7 @@ func (a *App) attachStudentContextMenu(elem ui.Element, st core.StudentInfo) {
 			// An offline machine cannot take the new name; it would come back
 			// with its old one.
 			if st.Status != core.StatusOffline && m.Item("修改设备名称...").Chosen() {
+				a.renameBatch = nil
 				a.renameTarget = st.ID
 				a.renameInput = st.MachineName
 				a.renameOpen = true

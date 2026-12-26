@@ -245,6 +245,7 @@ type App struct {
 	renameOpen               bool
 	renameTarget             string
 	renameInput              string
+	renameBatch              []renameEntry
 	networkModeInput         string
 	networkInterfaceInput    string
 	networkIgnoreVirtual     bool
@@ -803,6 +804,9 @@ func (a *App) View(c *ui.Context) {
 	ui.Modal(c, &a.renameOpen, func() {
 		a.buildRenameModal(c, pal)
 	})
+	if !a.renameOpen {
+		a.renameBatch = nil
+	}
 
 	ui.Modal(c, &a.pickerOpen, func() {
 		a.buildRandomPickModal(c, pal)

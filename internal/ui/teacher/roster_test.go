@@ -131,6 +131,72 @@ func TestTeacherRenamesDeviceAndPushesIt(t *testing.T) {
 	}
 }
 
+func TestBatchRenameListsEachOnlineDeviceSeparately(t *testing.T) {
+	app, tr, room := newCheckInApp(t)
+	room.SubmitCheckIn("stu-01", "张三", "20260101")
+	room.SubmitCheckIn("stu-02", "李四", "20260102")
+	for _, st := range room.ListStudents() {
+		switch st.ID {
+		case "stu-01":
+			st.MachineName = "pc-301-01"
+		case "stu-02":
+			st.MachineName = "pc-301-02"
+		}
+		room.UpsertStudent(st)
+	}
+	room.UpsertStudent(core.StudentInfo{ID: "stu-03", MachineName: "pc-301-03", Status: core.StatusOffline})
+
+	app.openBatchRename([]string{"stu-01", "stu-02", "stu-03"})
+	if !app.renameOpen || len(app.renameBatch) != 2 {
+		t.Fatalf("expected a 2-row rename list (offline skipped), open=%v rows=%+v", app.renameOpen, app.renameBatch)
+	}
+	tester := ui.NewTester(app.View, 1400, 900)
+	tester.Frame()
+	if !tester.HasText("批量修改设备名称（2 台）") || len(app.renameBatch) != 2 || app.renameBatch[0].orig != "pc-301-01" || app.renameBatch[1].orig != "pc-301-02" {
+		t.Fatal("rename list must show one row per online device and skip offline ones")
+	}
+
+	app.renameBatch[0].input = " 301-01 "
+	app.renameBatch[1].input = "pc-301-02" // unchanged
+	app.applyBatchRename()
+	if app.renameOpen || app.renameBatch != nil {
+		t.Fatal("batch rename must close the modal")
+	}
+
+	sent := map[string]string{}
+	deadline := time.Now().Add(2 * time.Second)
+	for len(sent) < 1 && time.Now().Before(deadline) {
+		for _, env := range tr.Broadcasts() {
+			if env.Type != protocol.MsgDeviceRename {
+				continue
+			}
+			var req struct {
+				Name string `json:"name"`
+			}
+			if err := json.Unmarshal(env.Payload, &req); err != nil {
+				t.Fatalf("decode rename: %v", err)
+			}
+			sent[req.Name] = req.Name
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, ok := sent["301-01"]; !ok || len(sent) != 1 {
+		t.Fatalf("expected exactly one rename push for 301-01, got %v", sent)
+	}
+	for _, st := range room.ListStudents() {
+		switch st.ID {
+		case "stu-01":
+			if st.MachineName != "301-01" {
+				t.Fatalf("stu-01 name = %q", st.MachineName)
+			}
+		case "stu-02":
+			if st.MachineName != "pc-301-02" {
+				t.Fatalf("unchanged stu-02 was renamed: %q", st.MachineName)
+			}
+		}
+	}
+}
+
 func TestDeviceCardShowsCheckedInIdentity(t *testing.T) {
 	app, _, room := newCheckInApp(t)
 	room.SubmitCheckIn("stu-01", "张三", "20260101")
