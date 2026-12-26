@@ -84,6 +84,25 @@ func TestSingleScreenKeepsLegacyConfig(t *testing.T) {
 	}
 }
 
+func TestWindowedBroadcastTurnsOffForcedFullscreen(t *testing.T) {
+	app := New(Options{TeacherID: "teacher-01", Services: Services{
+		Transport: demo.NewTransport("301机房", 4),
+		Media:     demo.NewMedia(),
+		Control:   demo.NewControl(),
+		Classroom: demo.NewClassroom(),
+		Files:     demo.NewFileTransfer(),
+		Exam:      demo.NewExam(),
+	}})
+	if cfg := app.CurrentBroadcastConfig(); cfg.Mode != core.BroadcastFullScreen || !cfg.ForceFullscreen {
+		t.Fatalf("default broadcast must be full screen and forced: %+v", cfg)
+	}
+	app.broadcastWindowed = true
+	app.syncRuntimeFlags()
+	if cfg := app.CurrentBroadcastConfig(); cfg.Mode != core.BroadcastWindowed || cfg.ForceFullscreen {
+		t.Fatalf("windowed broadcast must not force full screen: %+v", cfg)
+	}
+}
+
 func TestToggleScreensProducesMultiScreenConfig(t *testing.T) {
 	app := newScreenTestApp(dualScreens())
 	if len(app.AvailableScreens()) != 2 {

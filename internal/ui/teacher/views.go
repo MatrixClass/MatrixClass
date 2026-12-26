@@ -143,7 +143,7 @@ func (a *App) buildMainWorkspace(c *ui.Context, pal theme.Palette, students []co
 					a.applyBroadcastState()
 				}
 			})
-			if a.broadcastForceFullscreen {
+			if !a.broadcastWindowed {
 				ui.Badge(c, "强制全屏").Background(pal.Selection).TextColor(pal.Accent)
 			}
 		})

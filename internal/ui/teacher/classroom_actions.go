@@ -65,21 +65,20 @@ func (a *App) startTargetedBroadcast(ids []string) {
 }
 
 func (a *App) CurrentBroadcastConfig() core.BroadcastConfig {
-	forceFullscreen := a.broadcastForceFlag.Load()
+	// 窗口模式广播就是不强制全屏；不勾选就是全屏广播并强制学生端全屏。
 	mode := core.BroadcastFullScreen
-	// 强制全屏优先于窗口模式：学生端收到后铺满整屏，不能缩小成窗口。
-	if a.broadcastWindowedFlag.Load() && !forceFullscreen {
+	forceFullscreen := true
+	if a.broadcastWindowedFlag.Load() {
 		mode = core.BroadcastWindowed
+		forceFullscreen = false
 	}
 	cfg := core.BroadcastConfig{
-		Mode:         mode,
-		WithAudio:    true,
-		FPS:          15,
-		Quality:      85,
-		UseMulticast: a.mcastFlag.Load(),
-		SourceID:     a.teacherID,
-		// 强制全屏默认开启：学生端收到广播后铺满屏幕、置顶且不能缩小退出，
-		// 避免学生把广播窗口拖到一边去打游戏。老师可在选屏面板里关掉。
+		Mode:            mode,
+		WithAudio:       true,
+		FPS:             15,
+		Quality:         85,
+		UseMulticast:    a.mcastFlag.Load(),
+		SourceID:        a.teacherID,
 		ForceFullscreen: forceFullscreen,
 	}
 	// 只有明确选了多块屏才进入多路流；空切片/单主屏保持旧协议，旧版学生端也能收。

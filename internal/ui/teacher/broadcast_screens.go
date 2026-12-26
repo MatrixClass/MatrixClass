@@ -262,10 +262,6 @@ func (a *App) buildScreenPickerModal(c *ui.Context, pal theme.Palette) {
 			ui.Text(c, "当前："+screenSelectionLabel(screens, selected)).FontSize(11).TextColor(pal.TextMuted)
 		})
 
-		ui.Checkbox(c, &a.broadcastForceFullscreen, "学生端强制全屏（黑板模式：无边框置顶、不能缩小退出）").
-			OnChange(func() {
-				a.applyBroadcastConfigChange()
-			})
 		ui.Text(c, "提示：勾选多块屏会把每一块屏各编一路流，学生端在对应显示器上各开一个全屏窗口；只推主屏时与旧版完全一致，带宽最省。").
 			FontSize(11).TextColor(pal.TextMuted)
 	})

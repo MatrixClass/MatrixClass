@@ -262,7 +262,6 @@ type App struct {
 	screensLoaded            bool
 	screenPickOpen           bool
 	broadcastScreens         []int
-	broadcastForceFullscreen bool
 	channelModal             bool
 	channelInput             string
 	pendingChannel           string
@@ -281,7 +280,6 @@ type App struct {
 	broadcastHealth       atomic.Pointer[core.BroadcastHealth]
 	theatreSnapshot       atomic.Pointer[theatrePlayback]
 	broadcastWindowedFlag atomic.Bool
-	broadcastForceFlag    atomic.Bool
 	broadcastScreensFlag  atomic.Pointer[[]int]
 	voiceFlag             atomic.Bool
 	theatreFlag           atomic.Bool
@@ -336,8 +334,7 @@ func New(opts Options) *App {
 		channelNum:               parseChannelNum(opts.Channel),
 		authUsername:             "admin",
 		loginUserInput:           "admin",
-		broadcastWindowed:        true,
-		broadcastForceFullscreen: true,
+		broadcastWindowed:        false,
 		mainTab:                  TabSeatMap,
 		sideTab:                  SideTabChatQueue,
 		leftPaneSize:             185,
@@ -605,7 +602,6 @@ func (a *App) persistedChannel() string {
 
 func (a *App) syncRuntimeFlags() {
 	a.broadcastWindowedFlag.Store(a.broadcastWindowed)
-	a.broadcastForceFlag.Store(a.broadcastForceFullscreen)
 	selectedScreens := append([]int(nil), a.broadcastScreens...)
 	a.broadcastScreensFlag.Store(&selectedScreens)
 	a.voiceFlag.Store(a.voiceActive)
