@@ -455,6 +455,9 @@ func (a *App) reopenExamSubmission(paperID, studentID string) {
 	persistErr := error(nil)
 	if a.store != nil {
 		persistErr = a.store.DeleteExamSubmission(paperID, studentID)
+		if persistErr == nil {
+			persistErr = a.store.SaveExamReopened(paperID, studentID)
+		}
 	}
 	a.sendControlEnvelope(protocol.MsgExamReopen, map[string]string{"paper_id": paperID}, []string{studentID})
 	if persistErr != nil {

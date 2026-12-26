@@ -547,6 +547,16 @@ func (a *App) loadPersistedState() {
 					}
 				}
 			}
+			// A student the teacher reopened stays unlocked after a restart.
+			if reopener, ok := a.opts.Exam.(interface {
+				ReopenSubmission(paperID, studentID string) error
+			}); ok {
+				if ids, err := a.store.LoadExamReopened(paper.ID); err == nil {
+					for _, id := range ids {
+						_ = reopener.ReopenSubmission(paper.ID, id)
+					}
+				}
+			}
 		}
 	}
 }

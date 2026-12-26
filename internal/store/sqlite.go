@@ -166,6 +166,11 @@ CREATE TABLE IF NOT EXISTS exam_submissions (
 	submitted_at INTEGER NOT NULL,
 	essay_scores_json TEXT NOT NULL DEFAULT '{}',
 	PRIMARY KEY (paper_id, student_id)
+);
+CREATE TABLE IF NOT EXISTS exam_reopened (
+	paper_id TEXT NOT NULL,
+	student_id TEXT NOT NULL,
+	PRIMARY KEY (paper_id, student_id)
 );`
 	if _, err := s.db.Exec(ddl); err != nil {
 		return err
@@ -578,6 +583,42 @@ func (s *Store) DeleteExamSubmission(paperID, studentID string) error {
 	defer s.mu.Unlock()
 	_, err := s.db.Exec(`DELETE FROM exam_submissions WHERE paper_id = ? AND student_id = ?`, paperID, studentID)
 	return err
+}
+
+// SaveExamReopened remembers that a teacher unlocked one student's paper, so a
+// teacher restart does not silently re-lock a student who is still answering.
+func (s *Store) SaveExamReopened(paperID, studentID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO exam_reopened (paper_id, student_id) VALUES (?, ?)`, paperID, studentID)
+	return err
+}
+
+// DeleteExamReopened clears the unlock once the student submitted again.
+func (s *Store) DeleteExamReopened(paperID, studentID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM exam_reopened WHERE paper_id = ? AND student_id = ?`, paperID, studentID)
+	return err
+}
+
+func (s *Store) LoadExamReopened(paperID string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(`SELECT student_id FROM exam_reopened WHERE paper_id = ?`, paperID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			continue
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) LoadExamSubmissions(paperID string) ([]core.ExamSubmission, error) {
