@@ -24,6 +24,9 @@ import (
 const (
 	defaultRingBufferSize  = 64
 	defaultMcastChunkSize  = 1200
+	// maxMcastChunkSize bounds the per-packet payload the teacher may pick
+	// (最大数据包大小); mcastTxBuf is sized for it.
+	maxMcastChunkSize      = 2048
 	mcastPacketMagic       = uint16(0x4E58) // "NX"
 	mcastHeaderSize        = 14             // magic(2) + seq(8) + idx(2) + total(2)
 	internalNackRequestID  = "__nexlab_mcast_nack__"
@@ -112,12 +115,29 @@ func WithCipherKey(key []byte) ManagerOption {
 }
 
 func WithMulticastRateLimit(bytesPerSec int) ManagerOption {
-	return func(m *Manager) {
-		if bytesPerSec > 0 {
-			burst := max(64*1024, bytesPerSec/100)
-			m.mcastLimiter = rate.NewLimiter(rate.Limit(bytesPerSec), burst)
-		}
+	return func(m *Manager) { m.SetMulticastRateLimit(bytesPerSec) }
+}
+
+// SetMulticastRateLimit updates the multicast send cap live; <= 0 means no cap.
+func (m *Manager) SetMulticastRateLimit(bytesPerSec int) {
+	if m.mcastLimiter == nil {
+		return
 	}
+	if bytesPerSec <= 0 {
+		m.mcastLimiter.SetLimit(rate.Inf)
+		return
+	}
+	m.mcastLimiter.SetLimit(rate.Limit(bytesPerSec))
+	m.mcastLimiter.SetBurst(max(64*1024, bytesPerSec/100))
+}
+
+// SetMulticastChunkSize sets the multicast payload bytes per UDP packet
+// (最大数据包大小); the receiver reassembles by chunk index, so it is sender-only.
+func (m *Manager) SetMulticastChunkSize(n int) {
+	if n < 512 || n > maxMcastChunkSize {
+		n = defaultMcastChunkSize
+	}
+	m.mcastChunkSize.Store(int64(n))
 }
 
 // WithTeacherIdentity makes a teacher sign discovery beacons and require the
@@ -209,6 +229,7 @@ type Manager struct {
 	fecEncoder          *FECEncoder
 	fecDecoder          *FECDecoder
 	mcastLimiter        *rate.Limiter
+	mcastChunkSize      atomic.Int64
 	optErr              error
 
 	listener    *KCPListener
@@ -324,9 +345,11 @@ func NewManager(opts ...ManagerOption) *Manager {
 				return make([]byte, 64*1024)
 			},
 		},
-		mcastTxBuf:    make([]byte, mcastHeaderSize+defaultMcastChunkSize),
+		mcastTxBuf:    make([]byte, mcastHeaderSize+maxMcastChunkSize),
+		mcastLimiter:  rate.NewLimiter(rate.Inf, 0),
 		lastStatsTime: time.Now(),
 	}
+	m.mcastChunkSize.Store(defaultMcastChunkSize)
 	m.multicastEnabled.Store(true)
 	for _, opt := range opts {
 		opt(m)

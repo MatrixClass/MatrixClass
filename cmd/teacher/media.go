@@ -94,8 +94,11 @@ func localLANIPv4() string {
 }
 
 func (rt *Runtime) broadcastLoop(ctx context.Context) {
-	ticker := time.NewTicker(66 * time.Millisecond)
+	// 15ms tick so 屏幕广播帧速率 can go up to 30 fps; audio and multicast
+	// maintenance keep the old ~66ms cadence.
+	ticker := time.NewTicker(15 * time.Millisecond)
 	defer ticker.Stop()
+	var lastMaint, lastFrame time.Time
 
 	frameTrigger := make(chan struct{}, 1)
 	var broadcastActive atomic.Bool
@@ -191,12 +194,25 @@ func (rt *Runtime) broadcastLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			rt.syncAudioCapture()
-			rt.Transport.SetMulticastEnabled(rt.App.UseMulticast())
+			now := time.Now()
+			if now.Sub(lastMaint) >= 66*time.Millisecond {
+				lastMaint = now
+				rt.syncAudioCapture()
+				rt.Transport.SetMulticastEnabled(rt.App.UseMulticast())
+				rt.Transport.SetMulticastRateLimit(rt.App.MaxRateKBps() * 1000 / 8)
+				rt.Transport.SetMulticastChunkSize(rt.App.McastChunkSize())
+			}
 			if rt.App.Broadcasting() {
-				select {
-				case frameTrigger <- struct{}{}:
-				default:
+				fps := rt.App.BroadcastFPS()
+				if fps < 1 {
+					fps = 15
+				}
+				if now.Sub(lastFrame) >= time.Second/time.Duration(fps) {
+					lastFrame = now
+					select {
+					case frameTrigger <- struct{}{}:
+					default:
+					}
 				}
 			} else {
 				broadcastActive.Store(false)

@@ -1299,6 +1299,9 @@ func TestFingerprintSwitchDefaultCancelAndSave(t *testing.T) {
 	if tester.HasText(opts.Fingerprint) {
 		t.Fatal("fingerprint visible while disabled")
 	}
+	// 传输与广播 comes first now; the fingerprint switch sits below the fold.
+	tester.Scroll(640, 420, 0, 600)
+	tester.Frame()
 	if err := tester.Click("启用教师端身份指纹验证"); err != nil {
 		t.Fatal(err)
 	}

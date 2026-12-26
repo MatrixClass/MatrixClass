@@ -75,8 +75,8 @@ func (a *App) CurrentBroadcastConfig() core.BroadcastConfig {
 	cfg := core.BroadcastConfig{
 		Mode:            mode,
 		WithAudio:       true,
-		FPS:             15,
-		Quality:         85,
+		FPS:             int(a.broadcastFPSValue.Load()),
+		Quality:         int(a.broadcastQualValue.Load()),
 		UseMulticast:    a.mcastFlag.Load(),
 		SourceID:        a.teacherID,
 		ForceFullscreen: forceFullscreen,

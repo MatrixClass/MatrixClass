@@ -37,6 +37,13 @@ type TeacherSettings struct {
 	BlockedSites       string
 	Roster             string
 	Classes            string
+	// 网络参数（参考极域的「网络」选项页）
+	BindAddr       string
+	OfflineTimeout int // 网络许可时间，秒
+	MaxRateKBps    int // 最大传输速率
+	McastChunk     int // 最大数据包大小，字节
+	BroadcastFPS   int // 屏幕广播帧速率
+	BroadcastQual  int // 屏幕广播图片质量
 	LockMessage        string
 	// LockOnDisconnect is the optional teacher policy that locks a student
 	// screen once it has not heard from the teacher for LockOnDisconnectAfter
@@ -117,6 +124,12 @@ CREATE TABLE IF NOT EXISTS teacher_settings (
 	blocked_sites TEXT NOT NULL DEFAULT '',
 	roster TEXT NOT NULL DEFAULT '',
 	classes TEXT NOT NULL DEFAULT '',
+	bind_addr TEXT NOT NULL DEFAULT '',
+	offline_timeout INTEGER NOT NULL DEFAULT 15,
+	max_rate_kbps INTEGER NOT NULL DEFAULT 72000,
+	mcast_chunk INTEGER NOT NULL DEFAULT 1200,
+	broadcast_fps INTEGER NOT NULL DEFAULT 15,
+	broadcast_qual INTEGER NOT NULL DEFAULT 85,
 	lock_message TEXT NOT NULL DEFAULT '',
 	lock_on_disconnect INTEGER NOT NULL DEFAULT 0,
 	lock_on_disconnect_after INTEGER NOT NULL DEFAULT 10,
@@ -195,6 +208,12 @@ CREATE TABLE IF NOT EXISTS exam_reopened (
 		"restart_on_give_up":       "INTEGER NOT NULL DEFAULT 0",
 		"roster":                   "TEXT NOT NULL DEFAULT ''",
 		"classes":                  "TEXT NOT NULL DEFAULT ''",
+		"bind_addr":                "TEXT NOT NULL DEFAULT ''",
+		"offline_timeout":          "INTEGER NOT NULL DEFAULT 15",
+		"max_rate_kbps":            "INTEGER NOT NULL DEFAULT 72000",
+		"mcast_chunk":              "INTEGER NOT NULL DEFAULT 1200",
+		"broadcast_fps":            "INTEGER NOT NULL DEFAULT 15",
+		"broadcast_qual":           "INTEGER NOT NULL DEFAULT 85",
 	} {
 		var exists int
 		if err := s.db.QueryRow(`SELECT count(*) FROM pragma_table_info('teacher_settings') WHERE name=?`, column).Scan(&exists); err != nil {
@@ -225,13 +244,15 @@ func (s *Store) LoadSettings() (TeacherSettings, bool, error) {
 	var useMcast, dark, spkMuted, micMuted, lockOnDisconnect, verifySignatures, restartOnGiveUp int
 	row := s.db.QueryRow(`SELECT channel, auth_username, auth_password_hash, use_multicast, dark, collect_save_dir, monitor_fps, monitor_qual,
 		speaker_volume, mic_volume, speaker_muted, mic_muted, policy_mode, blocked_apps, allowed_apps, blocked_sites, roster, lock_message, fingerprint_enabled, disable_update_check, update_prefix,
-		lock_on_disconnect, lock_on_disconnect_after, verify_signatures, restart_on_give_up, classes
+		lock_on_disconnect, lock_on_disconnect_after, verify_signatures, restart_on_give_up, classes,
+		bind_addr, offline_timeout, max_rate_kbps, mcast_chunk, broadcast_fps, broadcast_qual
 		FROM teacher_settings WHERE id = 1`)
 	err := row.Scan(
 		&out.Channel, &out.AuthUsername, &out.AuthPasswordHash, &useMcast, &dark, &out.CollectSaveDir, &out.MonitorFPS, &out.MonitorQual,
 		&out.SpeakerVolume, &out.MicVolume, &spkMuted, &micMuted,
 		&out.PolicyMode, &out.BlockedApps, &out.AllowedApps, &out.BlockedSites, &out.Roster, &out.LockMessage, &out.FingerprintEnabled, &out.DisableUpdateCheck, &out.UpdatePrefix,
 		&lockOnDisconnect, &out.LockOnDisconnectAfter, &verifySignatures, &restartOnGiveUp, &out.Classes,
+		&out.BindAddr, &out.OfflineTimeout, &out.MaxRateKBps, &out.McastChunk, &out.BroadcastFPS, &out.BroadcastQual,
 	)
 	if err == sql.ErrNoRows {
 		return out, false, nil
@@ -249,6 +270,21 @@ func (s *Store) LoadSettings() (TeacherSettings, bool, error) {
 	if out.LockOnDisconnectAfter <= 0 {
 		out.LockOnDisconnectAfter = 10
 	}
+	if out.OfflineTimeout <= 0 {
+		out.OfflineTimeout = 15
+	}
+	if out.MaxRateKBps <= 0 {
+		out.MaxRateKBps = 72000
+	}
+	if out.McastChunk <= 0 {
+		out.McastChunk = 1200
+	}
+	if out.BroadcastFPS <= 0 {
+		out.BroadcastFPS = 15
+	}
+	if out.BroadcastQual <= 0 {
+		out.BroadcastQual = 85
+	}
 	return out, true, nil
 }
 
@@ -262,8 +298,9 @@ func (s *Store) SaveSettings(cfg TeacherSettings) error {
 		id, channel, auth_username, auth_password_hash, use_multicast, dark, collect_save_dir, monitor_fps, monitor_qual,
 		speaker_volume, mic_volume, speaker_muted, mic_muted,
 		policy_mode, blocked_apps, allowed_apps, blocked_sites, roster, lock_message, fingerprint_enabled, disable_update_check, update_prefix,
-		lock_on_disconnect, lock_on_disconnect_after, verify_signatures, restart_on_give_up, classes, updated_at
-	) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		lock_on_disconnect, lock_on_disconnect_after, verify_signatures, restart_on_give_up, classes,
+		bind_addr, offline_timeout, max_rate_kbps, mcast_chunk, broadcast_fps, broadcast_qual, updated_at
+	) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(id) DO UPDATE SET
 		channel=excluded.channel,
 		auth_username=excluded.auth_username,
@@ -291,13 +328,20 @@ func (s *Store) SaveSettings(cfg TeacherSettings) error {
 		verify_signatures=excluded.verify_signatures,
 		restart_on_give_up=excluded.restart_on_give_up,
 		classes=excluded.classes,
+		bind_addr=excluded.bind_addr,
+		offline_timeout=excluded.offline_timeout,
+		max_rate_kbps=excluded.max_rate_kbps,
+		mcast_chunk=excluded.mcast_chunk,
+		broadcast_fps=excluded.broadcast_fps,
+		broadcast_qual=excluded.broadcast_qual,
 		updated_at=excluded.updated_at`,
 		cfg.Channel, cfg.AuthUsername, cfg.AuthPasswordHash, boolToInt(cfg.UseMulticast), boolToInt(cfg.Dark), cfg.CollectSaveDir,
 		cfg.MonitorFPS, cfg.MonitorQual, cfg.SpeakerVolume, cfg.MicVolume,
 		boolToInt(cfg.SpeakerMuted), boolToInt(cfg.MicMuted),
 		cfg.PolicyMode, cfg.BlockedApps, cfg.AllowedApps, cfg.BlockedSites, cfg.Roster, cfg.LockMessage, boolToInt(cfg.FingerprintEnabled),
 		boolToInt(cfg.DisableUpdateCheck), cfg.UpdatePrefix,
-		boolToInt(cfg.LockOnDisconnect), cfg.LockOnDisconnectAfter, boolToInt(cfg.VerifySignatures), boolToInt(cfg.RestartOnGiveUp), cfg.Classes, time.Now().UnixMilli(),
+		boolToInt(cfg.LockOnDisconnect), cfg.LockOnDisconnectAfter, boolToInt(cfg.VerifySignatures), boolToInt(cfg.RestartOnGiveUp), cfg.Classes,
+		cfg.BindAddr, cfg.OfflineTimeout, cfg.MaxRateKBps, cfg.McastChunk, cfg.BroadcastFPS, cfg.BroadcastQual, time.Now().UnixMilli(),
 	)
 	return err
 }

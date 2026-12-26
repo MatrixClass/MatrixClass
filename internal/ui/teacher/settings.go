@@ -3,8 +3,11 @@ package teacher
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -32,6 +35,12 @@ func (a *App) openSettings() {
 		monitorQual:    a.monitorQual,
 		monitorFPS:     a.monitorFPS,
 		roster:         a.rosterInput,
+		bindAddr:       a.bindAddr,
+		offlineTimeout: a.offlineTimeout,
+		maxRateKBps:    a.maxRateKBps,
+		mcastChunk:     a.mcastChunk,
+		broadcastFPS:   a.broadcastFPS,
+		broadcastQual:  a.broadcastQual,
 	}
 	a.settingsOpen = true
 }
@@ -44,6 +53,12 @@ type settingsDraft struct {
 	monitorQual    float64
 	monitorFPS     float64
 	roster         string
+	bindAddr       string
+	offlineTimeout int
+	maxRateKBps    int
+	mcastChunk     int
+	broadcastFPS   int
+	broadcastQual  int
 }
 
 // cancelSettings closes the settings modal and reverts unsaved edits.
@@ -57,6 +72,12 @@ func (a *App) cancelSettings() {
 	a.monitorQual = snap.monitorQual
 	a.monitorFPS = snap.monitorFPS
 	a.rosterInput = snap.roster
+	a.bindAddr = snap.bindAddr
+	a.offlineTimeout = snap.offlineTimeout
+	a.maxRateKBps = snap.maxRateKBps
+	a.mcastChunk = snap.mcastChunk
+	a.broadcastFPS = snap.broadcastFPS
+	a.broadcastQual = snap.broadcastQual
 	a.settingsOpen = false
 	a.syncRuntimeFlags()
 	if monitorChanged && a.monitoring {
@@ -83,7 +104,7 @@ func (a *App) buildSettingsModal(c *ui.Context, pal theme.Palette) {
 	if a.settingsTab == "" {
 		a.settingsTab = settingsTabClassroom
 	}
-	ui.Column(c).Width(680).Height(500).Background(pal.Canvas).Border(1, pal.CardBorder).Radius(4).Clip().Children(func() {
+	ui.Column(c).Width(680).Height(560).Background(pal.Canvas).Border(1, pal.CardBorder).Radius(4).Clip().Children(func() {
 		ui.Row(c).Grow(1).FillWidth().Children(func() {
 			ui.Column(c).Width(150).FillHeight().Background(pal.ChromeRail).Padding(12, 8).Gap(4).Children(func() {
 				ui.Text(c, "设置").FontSize(15).Bold().Padding(4, 8)
@@ -281,10 +302,10 @@ func (a *App) saveRosterTemplate() {
 
 func (a *App) buildSettingsNetworkPage(c *ui.Context, pal theme.Palette) {
 	ui.Text(c, "网络设置").FontSize(16).Bold()
-	a.buildIdentitySection(c, pal)
-	ui.Divider(c)
 	ui.Checkbox(c, &a.useMulticast, "优先使用 UDP 组播 + FEC 广播画面")
 	ui.Text(c, "组播不可用时自动回退到 KCP 单播。").FontSize(11).TextColor(pal.TextMuted)
+	ui.Divider(c)
+	a.buildNetworkTuningSection(c, pal)
 	ui.Divider(c)
 	ui.Text(c, "学生端网络参数").FontSize(12).Bold()
 	ui.Text(c, "向当前选中的学生端批量下发监听网卡模式，学生端保存后自动重连。").FontSize(11).TextColor(pal.TextMuted)
@@ -296,6 +317,95 @@ func (a *App) buildSettingsNetworkPage(c *ui.Context, pal theme.Palette) {
 		a.networkIgnoreVPN = true
 		a.networkConfigOpen = true
 	}
+	ui.Divider(c)
+	a.buildIdentitySection(c, pal)
+}
+
+// buildNetworkTuningSection follows 极域「网络」选项: bind NIC, offline tolerance,
+// multicast rate cap / packet size, and broadcast frame rate / picture quality.
+func (a *App) buildNetworkTuningSection(c *ui.Context, pal theme.Palette) {
+	ui.Text(c, "传输与广播").FontSize(12).Bold()
+	bindLabel := a.bindAddr
+	if bindLabel == "" {
+		bindLabel = "全部网卡"
+	}
+	bindOpts := append([]string{"全部网卡"}, localIPv4Options()...)
+	if !slices.Contains(bindOpts, bindLabel) {
+		bindOpts = append(bindOpts, bindLabel)
+	}
+	networkSelectRow(c, "绑定地址", &bindLabel, bindOpts, func(v string) {
+		if v == "全部网卡" {
+			a.bindAddr = ""
+			return
+		}
+		a.bindAddr = v
+	})
+	ui.Text(c, "教师端只在该网卡地址上监听，修改后重启教师端生效。").FontSize(11).TextColor(pal.TextMuted)
+	networkNumberRow(c, "网络许可时间（秒）", &a.offlineTimeout, []int{15, 30, 60, 120})
+	ui.Text(c, "学生端超过该时长无响应才标记为离线。").FontSize(11).TextColor(pal.TextMuted)
+	networkNumberRow(c, "最大传输速率（Kbps）", &a.maxRateKBps, []int{10240, 20480, 40960, 72000, 102400})
+	ui.Text(c, "组播广播画面的发送限速，超过后等待发送而不是丢帧。").FontSize(11).TextColor(pal.TextMuted)
+	networkNumberRow(c, "最大数据包大小（字节）", &a.mcastChunk, []int{1024, 1200, 1440, 2048})
+	ui.Text(c, "组播广播每个 UDP 包携带的画面字节数，越小越抗丢包、开销越大。").FontSize(11).TextColor(pal.TextMuted)
+	networkNumberRow(c, "屏幕广播帧速率（fps）", &a.broadcastFPS, []int{5, 10, 15, 20, 25, 30})
+	qualLabel := "较好（85）"
+	switch a.broadcastQual {
+	case 60:
+		qualLabel = "一般（60）"
+	case 95:
+		qualLabel = "最好（95）"
+	}
+	networkSelectRow(c, "屏幕广播图片质量", &qualLabel, []string{"一般（60）", "较好（85）", "最好（95）"}, func(v string) {
+		switch v {
+		case "一般（60）":
+			a.broadcastQual = 60
+		case "最好（95）":
+			a.broadcastQual = 95
+		default:
+			a.broadcastQual = 85
+		}
+	})
+}
+
+func localIPv4Options() []string {
+	var out []string
+	ifaces, _ := net.Interfaces()
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, _ := iface.Addrs()
+		for _, addr := range addrs {
+			if ipnet, ok := addr.(*net.IPNet); ok {
+				if ip4 := ipnet.IP.To4(); ip4 != nil && !ip4.IsLoopback() {
+					out = append(out, ip4.String())
+				}
+			}
+		}
+	}
+	return out
+}
+
+func networkSelectRow(c *ui.Context, label string, value *string, options []string, onChange func(string)) {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Text(c, label).FontSize(12).Bold().Width(170)
+		if ui.Select(c, value, options).Changed() {
+			onChange(*value)
+		}
+	})
+}
+
+func networkNumberRow(c *ui.Context, label string, value *int, options []int) {
+	opts := make([]string, len(options))
+	for i, n := range options {
+		opts[i] = strconv.Itoa(n)
+	}
+	cur := strconv.Itoa(*value)
+	networkSelectRow(c, label, &cur, opts, func(v string) {
+		if n, err := strconv.Atoi(v); err == nil {
+			*value = n
+		}
+	})
 }
 
 func (a *App) buildSettingsMonitorPage(c *ui.Context, pal theme.Palette) {

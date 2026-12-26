@@ -558,15 +558,19 @@ func (m *Manager) BroadcastMulticast(frame []byte) error {
 		return nil
 	}
 
-	total := (len(stored) + defaultMcastChunkSize - 1) / defaultMcastChunkSize
+	chunk := int(m.mcastChunkSize.Load())
+	if chunk < 512 || chunk > maxMcastChunkSize {
+		chunk = defaultMcastChunkSize
+	}
+	total := (len(stored) + chunk - 1) / chunk
 	if total == 0 {
 		total = 1
 	}
 	m.mcastTxMu.Lock()
 	pktBuf := m.mcastTxBuf
 	for idx := 0; idx < total; idx++ {
-		start := idx * defaultMcastChunkSize
-		end := start + defaultMcastChunkSize
+		start := idx * chunk
+		end := start + chunk
 		if end > len(stored) {
 			end = len(stored)
 		}
@@ -581,7 +585,7 @@ func (m *Manager) BroadcastMulticast(frame []byte) error {
 			m.mcastTxMu.Unlock()
 			return m.sendFallbackToAll(seq, stored)
 		}
-		if idx > 0 && idx%16 == 0 && m.mcastLimiter == nil {
+		if idx > 0 && idx%16 == 0 {
 			runtime.Gosched()
 		}
 	}

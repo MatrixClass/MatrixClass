@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	"nexlab/internal/core"
 	"nexlab/internal/protocol"
 )
@@ -716,5 +718,28 @@ func TestFallbackLoopStopsBeforeProcessingAfterClose(t *testing.T) {
 	case <-done:
 	case <-time.NewTimer(time.Second).C:
 		t.Fatal("fallbackLoop did not stop after context cancellation")
+	}
+}
+
+func TestMulticastRateLimitAndChunkSizeAreLive(t *testing.T) {
+	m := NewManager()
+	m.SetMulticastRateLimit(0)
+	if m.mcastLimiter.Limit() != rate.Inf {
+		t.Fatalf("limit = %v, want Inf", m.mcastLimiter.Limit())
+	}
+	m.SetMulticastRateLimit(20480 * 1000 / 8)
+	if got := int(m.mcastLimiter.Limit()); got != 20480*1000/8 {
+		t.Fatalf("limit = %d", got)
+	}
+	if m.mcastLimiter.Burst() < mcastHeaderSize+maxMcastChunkSize {
+		t.Fatalf("burst %d smaller than one multicast packet", m.mcastLimiter.Burst())
+	}
+	m.SetMulticastChunkSize(1024)
+	if got := m.mcastChunkSize.Load(); got != 1024 {
+		t.Fatalf("chunk = %d", got)
+	}
+	m.SetMulticastChunkSize(99999)
+	if got := m.mcastChunkSize.Load(); got != defaultMcastChunkSize {
+		t.Fatalf("out-of-range chunk = %d, want default %d", got, defaultMcastChunkSize)
 	}
 }

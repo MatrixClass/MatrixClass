@@ -36,6 +36,12 @@ func TestSQLiteStoreRoundTrip(t *testing.T) {
 		AllowedApps:      "code.exe",
 		BlockedSites:     "game.com",
 		Roster:           "202601,张三,计算机1班",
+		BindAddr:         "192.168.10.1",
+		OfflineTimeout:   60,
+		MaxRateKBps:      20480,
+		McastChunk:       1024,
+		BroadcastFPS:     25,
+		BroadcastQual:    95,
 		LockMessage:      "专注听讲",
 	}
 	if err := s.SaveSettings(cfg); err != nil {
@@ -48,7 +54,7 @@ func TestSQLiteStoreRoundTrip(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("LoadSettings: ok=%v err=%v", ok, err)
 	}
-	if gotCfg.Channel != "5" || gotCfg.AuthUsername != "teacher01" || gotCfg.AuthPasswordHash != "abcd1234" || !gotCfg.Dark || !gotCfg.MicMuted || gotCfg.SpeakerVolume != 65 || gotCfg.Roster != "202601,张三,计算机1班" {
+	if gotCfg.Channel != "5" || gotCfg.AuthUsername != "teacher01" || gotCfg.AuthPasswordHash != "abcd1234" || !gotCfg.Dark || !gotCfg.MicMuted || gotCfg.SpeakerVolume != 65 || gotCfg.Roster != "202601,张三,计算机1班" || gotCfg.BindAddr != "192.168.10.1" || gotCfg.OfflineTimeout != 60 || gotCfg.MaxRateKBps != 20480 || gotCfg.McastChunk != 1024 || gotCfg.BroadcastFPS != 25 || gotCfg.BroadcastQual != 95 {
 		t.Fatalf("unexpected loaded settings: %+v", gotCfg)
 	}
 	recent, err := s.ListRecentChannels(5)

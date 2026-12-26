@@ -163,6 +163,14 @@ type App struct {
 	monitorQual  float64 // 30..95
 	useMulticast bool
 
+	// 网络参数（参考极域「网络」选项页），全部持久化在 teacher_settings。
+	bindAddr         string // "" = 全部网卡，重启生效
+	offlineTimeout   int    // 网络许可时间，秒
+	maxRateKBps      int    // 最大传输速率（组播广播限速）
+	mcastChunk       int    // 最大数据包大小（组播广播分片，字节）
+	broadcastFPS     int    // 屏幕广播帧速率
+	broadcastQual    int    // 屏幕广播图片质量
+
 	// Monitor wall & MyTheatre video bitmaps
 	monitorTiles map[string]*ui.Bitmap
 	remoteBitmap *ui.Bitmap
@@ -297,6 +305,11 @@ type App struct {
 	qualValue             atomic.Int64
 	monitorAudience       atomic.Pointer[[]string]
 	monitorFPSValue       atomic.Int64
+	offlineTimeoutValue   atomic.Int64
+	maxRateKBpsValue      atomic.Int64
+	mcastChunkValue       atomic.Int64
+	broadcastFPSValue     atomic.Int64
+	broadcastQualValue    atomic.Int64
 	micGainBits           atomic.Uint32
 	demoIDMu              sync.RWMutex
 	demoIDAtomic          string
@@ -363,6 +376,11 @@ func New(opts Options) *App {
 		monitorFPS:               15,
 		monitorQual:              75,
 		useMulticast:             true,
+		offlineTimeout:           15,
+		maxRateKBps:              72000,
+		mcastChunk:               1200,
+		broadcastFPS:             15,
+		broadcastQual:            85,
 		monitorTiles:             make(map[string]*ui.Bitmap),
 		pendingMonitor:           make(map[string]*core.VideoFrame),
 		theatreMedia:             nil,
@@ -491,6 +509,22 @@ func (a *App) loadPersistedState() {
 		if cfg.MonitorQual >= 30 && cfg.MonitorQual <= 95 {
 			a.monitorQual = cfg.MonitorQual
 		}
+		a.bindAddr = strings.TrimSpace(cfg.BindAddr)
+		if cfg.OfflineTimeout >= 5 && cfg.OfflineTimeout <= 600 {
+			a.offlineTimeout = cfg.OfflineTimeout
+		}
+		if cfg.MaxRateKBps >= 1024 && cfg.MaxRateKBps <= 1048576 {
+			a.maxRateKBps = cfg.MaxRateKBps
+		}
+		if cfg.McastChunk >= 512 && cfg.McastChunk <= 2048 {
+			a.mcastChunk = cfg.McastChunk
+		}
+		if cfg.BroadcastFPS >= 5 && cfg.BroadcastFPS <= 30 {
+			a.broadcastFPS = cfg.BroadcastFPS
+		}
+		if cfg.BroadcastQual >= 30 && cfg.BroadcastQual <= 95 {
+			a.broadcastQual = cfg.BroadcastQual
+		}
 		if cfg.SpeakerVolume >= 0 && cfg.SpeakerVolume <= 100 {
 			a.volume = cfg.SpeakerVolume
 		}
@@ -590,6 +624,12 @@ func (a *App) savePersistedSettings() error {
 		CollectSaveDir:     a.collectSaveDir,
 		MonitorFPS:         a.monitorFPS,
 		MonitorQual:        a.monitorQual,
+		BindAddr:           a.bindAddr,
+		OfflineTimeout:     a.offlineTimeout,
+		MaxRateKBps:        a.maxRateKBps,
+		McastChunk:         a.mcastChunk,
+		BroadcastFPS:       a.broadcastFPS,
+		BroadcastQual:      a.broadcastQual,
 		SpeakerVolume:      a.volume,
 		MicVolume:          a.micVolume,
 		SpeakerMuted:       a.speakerMuted,
@@ -626,6 +666,11 @@ func (a *App) syncRuntimeFlags() {
 	a.mcastFlag.Store(a.useMulticast)
 	a.qualValue.Store(int64(a.monitorQual))
 	a.monitorFPSValue.Store(int64(a.monitorFPS))
+	a.offlineTimeoutValue.Store(int64(a.offlineTimeout))
+	a.maxRateKBpsValue.Store(int64(a.maxRateKBps))
+	a.mcastChunkValue.Store(int64(a.mcastChunk))
+	a.broadcastFPSValue.Store(int64(a.broadcastFPS))
+	a.broadcastQualValue.Store(int64(a.broadcastQual))
 	a.syncMicGain()
 	a.demoIDMu.Lock()
 	a.demoIDAtomic = a.studentDemoID
@@ -1042,3 +1087,17 @@ func (a *App) StudentDemoID() string {
 func (a *App) UseMulticast() bool {
 	return a.mcastFlag.Load()
 }
+
+// OfflineTimeout is how long a silent student stays online (网络许可时间).
+func (a *App) OfflineTimeout() time.Duration {
+	return time.Duration(a.offlineTimeoutValue.Load()) * time.Second
+}
+
+// MaxRateKBps is the multicast broadcast send cap in kilobits per second.
+func (a *App) MaxRateKBps() int { return int(a.maxRateKBpsValue.Load()) }
+
+// McastChunkSize is the multicast broadcast packet payload size in bytes.
+func (a *App) McastChunkSize() int { return int(a.mcastChunkValue.Load()) }
+
+// BroadcastFPS is the screen broadcast capture/send rate.
+func (a *App) BroadcastFPS() int { return int(a.broadcastFPSValue.Load()) }

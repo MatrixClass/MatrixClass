@@ -449,7 +449,7 @@ func (rt *Runtime) heartbeatLoop(ctx context.Context) {
 				env.Timestamp = time.Now().UnixMilli()
 				_ = rt.Transport.BroadcastControl(env, nil)
 			}
-			rt.markOfflineStudents(rt.Classroom.MarkOfflineStale(15 * time.Second))
+			rt.markOfflineStudents(rt.Classroom.MarkOfflineStale(rt.App.OfflineTimeout()))
 		}
 	}
 }

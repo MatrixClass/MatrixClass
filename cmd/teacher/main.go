@@ -4,8 +4,10 @@ import (
 	"context"
 	"flag"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -104,6 +106,13 @@ func main() {
 			log.Fatalf("load teacher identity %s: %v", identityPath, idErr)
 		}
 		log.Printf("teacher identity fingerprint=%s", identity.Fingerprint())
+		// 绑定地址（设置→网络）只在 -listen 用默认值且设置了网卡时生效，重启生效。
+		effectiveListen := *listenAddr
+		if dbStore != nil && *listenAddr == ":39100" {
+			if settings, ok, err := dbStore.LoadSettings(); err == nil && ok && strings.TrimSpace(settings.BindAddr) != "" {
+				effectiveListen = net.JoinHostPort(strings.TrimSpace(settings.BindAddr), "39100")
+			}
+		}
 		rt, err = NewRuntimeWithStore(*channel, "teacher-01", teacherLabel, *archiveDir, dbStore, true, func(chosen string) {
 			// Login succeeded in the standalone login window: close it and
 			// show the main window it was hiding.
@@ -120,10 +129,10 @@ func main() {
 			if winRef != nil {
 				winRef.SetTitle("矩联电子教室 MatrixClass - 教师端 [" + chosen + "]")
 			}
-			if startErr := rt.Start(ctx, *listenAddr, teacherLabel); startErr != nil {
+			if startErr := rt.Start(ctx, effectiveListen, teacherLabel); startErr != nil {
 				log.Printf("start teacher transport: %v", startErr)
 				rt.App.SetStatusNote("课堂网络启动失败，正在重试：" + startErr.Error())
-				go retryTeacherStart(ctx, rt, *listenAddr, teacherLabel)
+				go retryTeacherStart(ctx, rt, effectiveListen, teacherLabel)
 			}
 		}, identity)
 		if err != nil {

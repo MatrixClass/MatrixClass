@@ -289,3 +289,57 @@ func TestDeviceCardShowsCheckedInIdentity(t *testing.T) {
 		t.Fatal("device card is missing the checked-in name, student number and class")
 	}
 }
+
+func TestNetworkTuningSettingsDriveBroadcastAndRuntime(t *testing.T) {
+	app, _, _ := newCheckInApp(t)
+	db, err := store.Open(filepath.Join(t.TempDir(), "teacher.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer db.Close()
+	app.store = db
+
+	app.broadcastFPS = 25
+	app.broadcastQual = 95
+	app.offlineTimeout = 60
+	app.maxRateKBps = 20480
+	app.mcastChunk = 1024
+	app.syncRuntimeFlags()
+
+	cfg := app.CurrentBroadcastConfig()
+	if cfg.FPS != 25 || cfg.Quality != 95 {
+		t.Fatalf("broadcast config fps/quality = %d/%d", cfg.FPS, cfg.Quality)
+	}
+	if app.OfflineTimeout() != 60*time.Second || app.MaxRateKBps() != 20480 || app.McastChunkSize() != 1024 || app.BroadcastFPS() != 25 {
+		t.Fatalf("accessors: timeout=%v rate=%d chunk=%d fps=%d", app.OfflineTimeout(), app.MaxRateKBps(), app.McastChunkSize(), app.BroadcastFPS())
+	}
+	if err := app.savePersistedSettings(); err != nil {
+		t.Fatalf("savePersistedSettings: %v", err)
+	}
+
+	app2 := New(Options{TeacherID: "t2", Channel: "1", Store: db, Services: app.opts})
+	t.Cleanup(func() { _ = app2.Close() })
+	if app2.broadcastFPS != 25 || app2.broadcastQual != 95 || app2.offlineTimeout != 60 || app2.maxRateKBps != 20480 || app2.mcastChunk != 1024 {
+		t.Fatalf("reloaded tuning = fps %d qual %d timeout %d rate %d chunk %d", app2.broadcastFPS, app2.broadcastQual, app2.offlineTimeout, app2.maxRateKBps, app2.mcastChunk)
+	}
+
+	app2.openSettings()
+	app2.broadcastFPS = 5
+	app2.cancelSettings()
+	if app2.BroadcastFPS() != 25 {
+		t.Fatalf("cancel did not restore broadcast fps: %d", app2.BroadcastFPS())
+	}
+}
+
+func TestNetworkSettingsPageShowsTuningControls(t *testing.T) {
+	app, _, _ := newCheckInApp(t)
+	app.openSettings()
+	app.settingsTab = settingsTabNetwork
+	tester := ui.NewTester(app.View, 1280, 820)
+	tester.Frame()
+	for _, want := range []string{"传输与广播", "绑定地址", "网络许可时间（秒）", "最大传输速率（Kbps）", "最大数据包大小（字节）", "屏幕广播帧速率（fps）", "屏幕广播图片质量"} {
+		if !tester.HasText(want) {
+			t.Fatalf("network settings page missing %q", want)
+		}
+	}
+}
