@@ -25,6 +25,38 @@ func TestRosterTemplateRoundTrip(t *testing.T) {
 	}
 }
 
+func TestRosterFromRowsFollowsTheHeaderColumns(t *testing.T) {
+	cases := []struct {
+		name string
+		rows [][]string
+	}{
+		{"extra 序号 column", [][]string{
+			{"序号", "学号", "姓名", "班级"},
+			{"1", "20260101", "张三", "计算机1班"},
+		}},
+		{"name column first", [][]string{
+			{"姓名", "学号", "班级"},
+			{"张三", "20260101", "计算机1班"},
+		}},
+		{"name and class only", [][]string{
+			{"姓名", "班级"},
+			{"张三", "计算机1班"},
+		}},
+	}
+	for _, tc := range cases {
+		got := RosterFromRows(tc.rows)
+		if len(got) != 1 || got[0].Name != "张三" || got[0].ClassName != "计算机1班" {
+			t.Fatalf("%s: %+v", tc.name, got)
+		}
+		if tc.name != "name and class only" && got[0].StudentNo != "20260101" {
+			t.Fatalf("%s: student no = %q", tc.name, got[0].StudentNo)
+		}
+		if tc.name == "name and class only" && got[0].StudentNo != "" {
+			t.Fatalf("%s: student no = %q, want empty", tc.name, got[0].StudentNo)
+		}
+	}
+}
+
 func TestReadXLSXSkipsHeaderAndBlankRows(t *testing.T) {
 	data, err := WriteXLSX([][]string{
 		{"学号", "姓名", "班级"},

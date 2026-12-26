@@ -9,10 +9,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
+	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"nexlab/internal/core"
 	"nexlab/internal/protocol"
@@ -255,7 +257,9 @@ func (a *App) openRosterFilePickerInto(target *string) {
 }
 
 // rosterFromFile reads a roster file: .xlsx worksheets are converted to the
-// text format, .xls is refused (no BIFF parser), anything else is text.
+// text format, .xls is refused (no BIFF parser), anything else is text. Text
+// saved by Notepad on a Chinese Windows (GBK) and an Excel CSV's UTF-8 BOM
+// are both accepted.
 func rosterFromFile(path string) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -276,7 +280,15 @@ func rosterFromFile(path string) (string, error) {
 		// shortcut: legacy BIFF .xls is not parsed; ask for a .xlsx save.
 		return "", errors.New("旧版 .xls 请在 WPS/Excel 里另存为 .xlsx 后再导入")
 	default:
-		return strings.TrimSpace(string(data)), nil
+		text := string(data)
+		if !utf8.Valid(data) {
+			decoded, err := simplifiedchinese.GBK.NewDecoder().Bytes(data)
+			if err != nil {
+				return "", errors.New("名单文件编码无法识别，请另存为 UTF-8 或 Excel（.xlsx）")
+			}
+			text = string(decoded)
+		}
+		return strings.TrimSpace(strings.TrimPrefix(text, "\ufeff")), nil
 	}
 }
 

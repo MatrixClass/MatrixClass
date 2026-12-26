@@ -96,9 +96,10 @@ func localLANIPv4() string {
 func (rt *Runtime) broadcastLoop(ctx context.Context) {
 	// 15ms tick so 屏幕广播帧速率 can go up to 30 fps; audio and multicast
 	// maintenance keep the old ~66ms cadence.
-	ticker := time.NewTicker(15 * time.Millisecond)
+	ticker := time.NewTicker(broadcastTick)
 	defer ticker.Stop()
-	var lastMaint, lastFrame time.Time
+	var lastMaint time.Time
+	var nextFrame time.Time
 
 	frameTrigger := make(chan struct{}, 1)
 	var broadcastActive atomic.Bool
@@ -207,19 +208,38 @@ func (rt *Runtime) broadcastLoop(ctx context.Context) {
 				if fps < 1 {
 					fps = 15
 				}
-				if now.Sub(lastFrame) >= time.Second/time.Duration(fps) {
-					lastFrame = now
+				if frameDue(&nextFrame, now, time.Second/time.Duration(fps)) {
 					select {
 					case frameTrigger <- struct{}{}:
 					default:
 					}
 				}
 			} else {
+				nextFrame = time.Time{}
 				broadcastActive.Store(false)
 				runner.markStopped(nil)
 			}
 		}
 	}
+}
+
+// broadcastTick is the broadcast loop's tick; it must be shorter than the
+// shortest frame interval (30 fps = 33 ms).
+const broadcastTick = 15 * time.Millisecond
+
+// frameDue reports whether a frame is due and advances next by one interval.
+// The deadline is accumulated instead of reset to now, so a 15 ms tick does
+// not quantise 15/30 fps down to 13/22 fps. A late tick (stall) restarts the
+// schedule instead of firing a burst of catch-up frames.
+func frameDue(next *time.Time, now time.Time, interval time.Duration) bool {
+	if next.IsZero() || now.Sub(*next) > interval {
+		*next = now
+	}
+	if now.Before(*next) {
+		return false
+	}
+	*next = next.Add(interval)
+	return true
 }
 
 func (rt *Runtime) syncAudioCapture() {

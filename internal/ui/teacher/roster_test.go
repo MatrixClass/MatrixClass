@@ -325,6 +325,42 @@ func TestClassManagerActivatesOneRosterAtATime(t *testing.T) {
 	}
 }
 
+func TestClassDeleteNeedsAConfirmationClick(t *testing.T) {
+	app, _, _ := newCheckInApp(t)
+	app.rosterInput = "20260101,张三,计算机1班"
+	app.openClassManager()
+	app.newClass()
+	app.classNameInput = "计算机2班"
+	app.classRosterInput = "20260102,李四,计算机2班"
+	app.saveClassEdit()
+
+	tester := ui.NewTester(app.View, 1400, 900)
+	tester.Frame()
+	if err := tester.Click("删除"); err != nil {
+		t.Fatalf("click 删除: %v", err)
+	}
+	tester.Frame()
+	if len(app.classBook.Classes) != 2 {
+		t.Fatalf("one click on 删除 must not delete: %+v", app.classBook.Classes)
+	}
+	if !tester.HasText("确认删除") {
+		t.Fatal("armed row must offer 确认删除")
+	}
+	if err := tester.Click("确认删除"); err != nil {
+		t.Fatalf("click 确认删除: %v", err)
+	}
+	tester.Frame()
+	if len(app.classBook.Classes) != 1 || app.classBook.Classes[0].Name != "计算机2班" {
+		t.Fatalf("classes after confirm = %+v", app.classBook.Classes)
+	}
+
+	// The default name for a new class must not collide with an existing one.
+	app.newClass()
+	if app.classNameInput != "班级 1" {
+		t.Fatalf("new class default name = %q, want the first free 班级 1", app.classNameInput)
+	}
+}
+
 func TestDeviceCardShowsCheckedInIdentity(t *testing.T) {
 	app, _, room := newCheckInApp(t)
 	room.SubmitCheckIn("stu-01", "张三", "20260101")

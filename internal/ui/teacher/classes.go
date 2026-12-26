@@ -70,6 +70,7 @@ func (a *App) persistClassBook() {
 func (a *App) openClassManager() {
 	a.syncClassBook()
 	a.classEditIdx = classModeList
+	a.classDeleteIdx = -1
 	a.classOpen = true
 }
 
@@ -77,6 +78,7 @@ func (a *App) activateClass(idx int) {
 	if idx < 0 || idx >= len(a.classBook.Classes) {
 		return
 	}
+	a.classDeleteIdx = -1
 	a.syncClassBook()
 	a.classBook.Active = a.classBook.Classes[idx].Name
 	a.rosterInput = a.classBook.Classes[idx].Roster
@@ -86,7 +88,23 @@ func (a *App) activateClass(idx int) {
 }
 
 func (a *App) newClass() {
-	a.classNameInput = fmt.Sprintf("班级 %d", len(a.classBook.Classes)+1)
+	a.classDeleteIdx = -1
+	// First unused "班级 N": numbering by len()+1 collides after a delete.
+	name := ""
+	for n := 1; name == ""; n++ {
+		candidate := fmt.Sprintf("班级 %d", n)
+		used := false
+		for _, c := range a.classBook.Classes {
+			if c.Name == candidate {
+				used = true
+				break
+			}
+		}
+		if !used {
+			name = candidate
+		}
+	}
+	a.classNameInput = name
 	a.classRosterInput = ""
 	a.classEditIdx = classModeNew
 }
@@ -95,6 +113,7 @@ func (a *App) editClass(idx int) {
 	if idx < 0 || idx >= len(a.classBook.Classes) {
 		return
 	}
+	a.classDeleteIdx = -1
 	a.syncClassBook()
 	a.classNameInput = a.classBook.Classes[idx].Name
 	a.classRosterInput = a.classBook.Classes[idx].Roster
@@ -105,6 +124,7 @@ func (a *App) deleteClass(idx int) {
 	if idx < 0 || idx >= len(a.classBook.Classes) {
 		return
 	}
+	a.classDeleteIdx = -1
 	a.syncClassBook()
 	removed := a.classBook.Classes[idx].Name
 	a.classBook.Classes = append(a.classBook.Classes[:idx], a.classBook.Classes[idx+1:]...)
@@ -185,8 +205,17 @@ func (a *App) buildClassModal(c *ui.Context, pal theme.Palette) {
 					if ui.Button(c, "编辑").FontSize(11).Padding(3, 8).Clicked() {
 						a.editClass(i)
 					}
-					if ui.Button(c, "删除").FontSize(11).Padding(3, 8).Clicked() {
-						a.deleteClass(i)
+					// Two clicks: one click on 删除 arms the row, so a class and
+					// its roster are never wiped by a mis-click.
+					if a.classDeleteIdx == i {
+						if ui.Button(c, "确认删除").FontSize(11).Padding(3, 8).Clicked() {
+							a.deleteClass(i)
+						}
+						if ui.Button(c, "取消").FontSize(11).Padding(3, 8).Clicked() {
+							a.classDeleteIdx = -1
+						}
+					} else if ui.Button(c, "删除").FontSize(11).Padding(3, 8).Clicked() {
+						a.classDeleteIdx = i
 					}
 				})
 			}

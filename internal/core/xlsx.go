@@ -180,21 +180,43 @@ func xlsxColIndex(ref string) int {
 }
 
 // RosterFromRows turns worksheet rows (学号, 姓名, 班级, with or without a
-// header row) into roster entries.
+// header row) into roster entries. A header row names the columns, so rows
+// after it are read by name: an extra 序号 column or another column order
+// does not shift the student number, name and class.
 func RosterFromRows(rows [][]string) []RosterEntry {
 	var text strings.Builder
+	order := [3]int{-1, -1, -1} // 学号, 姓名, 班级 columns once a header named them
+	byName := false
 	for _, row := range rows {
-		header := false
-		for _, cell := range row {
-			switch strings.TrimSpace(cell) {
+		named := map[string]int{}
+		for i, cell := range row {
+			switch name := strings.TrimSpace(cell); name {
 			case "学号", "姓名", "班级":
-				header = true
+				named[name] = i
 			}
 		}
-		if header {
+		if len(named) > 0 {
+			byName = true
+			order = [3]int{-1, -1, -1}
+			for k, key := range []string{"学号", "姓名", "班级"} {
+				if i, ok := named[key]; ok {
+					order[k] = i
+				}
+			}
 			continue
 		}
-		text.WriteString(strings.Join(row, ","))
+		if !byName {
+			text.WriteString(strings.Join(row, ","))
+			text.WriteString("\n")
+			continue
+		}
+		cells := make([]string, 3)
+		for k, i := range order {
+			if i >= 0 && i < len(row) {
+				cells[k] = row[i]
+			}
+		}
+		text.WriteString(strings.Join(cells, ","))
 		text.WriteString("\n")
 	}
 	return ParseRoster(text.String())

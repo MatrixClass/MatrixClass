@@ -65,7 +65,7 @@ func realEnv() env {
 // the client starts running as an ordinary user and can no longer write there.
 var legacyDataFiles = []string{
 	"student-channel-id", "student-network.json", "trusted-teacher.txt",
-	"student-exit-password.sha256", "student-update-source",
+	"student-exit-password.sha256", "student-update-source", "student-device-name",
 	"nexlab-teacher.db", "nexlab-teacher.db-wal", "nexlab-teacher.db-shm", "teacher-identity.key",
 	"guard/config.json",
 }

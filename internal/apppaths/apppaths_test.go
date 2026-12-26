@@ -103,6 +103,9 @@ func TestMigrateLegacyDataCopiesMissingFilesOnly(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(exe, "guard", "config.json"), []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(exe, "student-device-name"), []byte("301-01"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(data, "student-channel-id"), []byte("9\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -112,5 +115,10 @@ func TestMigrateLegacyDataCopiesMissingFilesOnly(t *testing.T) {
 	}
 	if b, err := os.ReadFile(filepath.Join(data, "guard", "config.json")); err != nil || string(b) != "{}" {
 		t.Fatalf("guard config not migrated: %q err=%v", b, err)
+	}
+	// A device name set while the client still ran in the exe folder must
+	// survive the move to %AppData% under an ordinary user.
+	if b, err := os.ReadFile(filepath.Join(data, "student-device-name")); err != nil || string(b) != "301-01" {
+		t.Fatalf("device name not migrated: %q err=%v", b, err)
 	}
 }

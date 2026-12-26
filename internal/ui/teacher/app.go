@@ -262,6 +262,7 @@ type App struct {
 	exitPassError            string
 	classOpen                bool
 	classEditIdx             int
+	classDeleteIdx           int
 	classNameInput           string
 	classRosterInput         string
 	networkModeInput         string
