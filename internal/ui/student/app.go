@@ -572,18 +572,20 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 	panelWin := a.panelWin
 	a.mu.Unlock()
 
-	if isPanelMode(mode) {
-		// Dialog modes get a framed window of their own; the bar hides.
+	if framedMode(mode, bcastWin, forced) {
+		// Dialog modes and the windowed broadcast viewer get a framed window
+		// of their own; the bar hides.
 		w.Hide()
 		a.syncPanelWindow(mode, show, focus)
 		return
 	}
 	if panelWin != nil && panelWin.IsVisible() {
 		panelWin.Hide()
-	}
-	if isPanelMode(prevMode) {
-		// Leaving a dialog mode shows the bar again even when the caller did
-		// not ask for a show.
+		a.mu.Lock()
+		a.lastPanelMode = -1
+		a.mu.Unlock()
+		// Leaving the framed window shows the bar again even when the caller
+		// did not ask for a show.
 		show = true
 	}
 
@@ -717,6 +719,16 @@ func isPanelMode(mode int) bool {
 	return false
 }
 
+// framedMode reports whether the mode goes in the framed panel window: the
+// dialog modes and the windowed broadcast/theatre viewer. The bar, the lock
+// screen and the forced full-screen broadcast stay frameless.
+func framedMode(mode int, windowed, forced bool) bool {
+	if isPanelMode(mode) {
+		return true
+	}
+	return (mode == ModeBroadcast || mode == ModeTheatre) && windowed && !forced
+}
+
 // syncPanelWindow shows a dialog mode in a normal framed window (title bar and
 // borders) and keeps it sized for the mode. Main thread only.
 func (a *App) syncPanelWindow(mode int, show, focus bool) {
@@ -745,9 +757,13 @@ func (a *App) syncPanelWindow(mode int, show, focus bool) {
 		a.panelWin = pw
 		a.mu.Unlock()
 	}
+	a.mu.Lock()
+	windowed := a.broadcastWindow
+	a.mu.Unlock()
 	if last != mode {
 		pw.SetFullScreen(false)
 		pw.SetClosable(true)
+		pw.SetSkipTaskbar(!windowShowsInTaskbar(mode, windowed))
 		switch mode {
 		case ModeCheckIn:
 			pw.SetTitle("课堂电子点名签到")
@@ -769,13 +785,22 @@ func (a *App) syncPanelWindow(mode int, show, focus bool) {
 			pw.SetAlwaysOnTop(false)
 			pw.SetMinimumSize(460, 340)
 			pw.SetContentSize(560, 420)
+		case ModeBroadcast, ModeTheatre:
+			title := "屏幕广播"
+			if mode == ModeTheatre {
+				title = "网络影院"
+			}
+			pw.SetTitle(title)
+			pw.SetAlwaysOnTop(true)
+			pw.SetMinimumSize(480, 320)
+			pw.SetContentSize(720, 460)
 		}
 		pw.Center()
 		a.mu.Lock()
 		a.lastPanelMode = mode
 		a.mu.Unlock()
 	}
-	if show {
+	if show || !pw.IsVisible() {
 		pw.Show()
 	}
 	if focus {

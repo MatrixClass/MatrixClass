@@ -798,6 +798,23 @@ func TestStudentDialogModesGetTheirOwnFramedWindow(t *testing.T) {
 			t.Fatalf("mode %d must stay in the frameless bar/broadcast window", m)
 		}
 	}
+	cases := []struct {
+		mode                   int
+		windowed, forced, want bool
+	}{
+		{ModeBroadcast, true, false, true},
+		{ModeTheatre, true, false, true},
+		{ModeBroadcast, false, false, false},
+		{ModeBroadcast, false, true, false},
+		{ModeBroadcast, true, true, false},
+		{ModeBar, true, false, false},
+		{ModeLock, true, false, false},
+	}
+	for _, tc := range cases {
+		if got := framedMode(tc.mode, tc.windowed, tc.forced); got != tc.want {
+			t.Fatalf("framedMode(%d, %v, %v) = %v, want %v", tc.mode, tc.windowed, tc.forced, got, tc.want)
+		}
+	}
 }
 
 func TestStudentTheatreStateBeforeWindowIsKept(t *testing.T) {
