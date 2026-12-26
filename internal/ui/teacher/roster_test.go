@@ -131,6 +131,57 @@ func TestTeacherRenamesDeviceAndPushesIt(t *testing.T) {
 	}
 }
 
+func TestExitPasswordDialogPushesNewPasswordToOnlineTargets(t *testing.T) {
+	app, tr, room := newCheckInApp(t)
+	room.SubmitCheckIn("stu-01", "张三", "20260101")
+	room.SubmitCheckIn("stu-02", "李四", "20260102")
+	room.UpsertStudent(core.StudentInfo{ID: "stu-03", MachineName: "pc-301-03", Status: core.StatusOffline})
+
+	app.openExitPasswordDialog([]string{"stu-01", "stu-02", "stu-03"})
+	if !app.exitPassOpen || len(app.exitPassTargets) != 2 {
+		t.Fatalf("expected 2 online targets (offline skipped), open=%v targets=%v", app.exitPassOpen, app.exitPassTargets)
+	}
+	tester := ui.NewTester(app.View, 1400, 900)
+	tester.Frame()
+	if !tester.HasText("修改学生端管理密码（2 台）") {
+		t.Fatal(tester.Texts())
+	}
+
+	app.exitPassInput = "new-pass"
+	app.exitPassConfirm = "other"
+	app.applyExitPasswordChange()
+	if !app.exitPassOpen || app.exitPassError == "" {
+		t.Fatal("mismatched confirmation must keep the dialog open with an error")
+	}
+
+	app.exitPassConfirm = "new-pass"
+	app.applyExitPasswordChange()
+	if app.exitPassOpen {
+		t.Fatal("dialog must close after sending")
+	}
+	var targets []string
+	var password string
+	deadline := time.Now().Add(2 * time.Second)
+	for len(targets) == 0 && time.Now().Before(deadline) {
+		for _, env := range tr.Broadcasts() {
+			if env.Type != protocol.MsgExitPasswordReset {
+				continue
+			}
+			var req struct {
+				Password string `json:"password"`
+			}
+			if err := json.Unmarshal(env.Payload, &req); err != nil {
+				t.Fatalf("decode exit password: %v", err)
+			}
+			password, targets = req.Password, env.TargetIDs
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if password != "new-pass" || len(targets) != 2 || targets[0] != "stu-01" || targets[1] != "stu-02" {
+		t.Fatalf("sent password=%q targets=%v", password, targets)
+	}
+}
+
 func TestBatchRenameListsEachOnlineDeviceSeparately(t *testing.T) {
 	app, tr, room := newCheckInApp(t)
 	room.SubmitCheckIn("stu-01", "张三", "20260101")

@@ -360,6 +360,70 @@ func (a *App) renameDevice(target, name string) {
 	}
 }
 
+// openExitPasswordDialog pushes one new management password to every online
+// target so machines deployed with different passwords can be unified.
+func (a *App) openExitPasswordDialog(targets []string) {
+	var online []string
+	for _, id := range targets {
+		for _, st := range a.listStudents() {
+			if st.ID == id && st.Status != core.StatusOffline {
+				online = append(online, id)
+			}
+		}
+	}
+	if len(online) == 0 {
+		a.statusNote = "所选设备均离线，无法修改管理密码"
+		a.Invalidate()
+		return
+	}
+	a.exitPassTargets = online
+	a.exitPassInput, a.exitPassConfirm, a.exitPassError = "", "", ""
+	a.exitPassOpen = true
+}
+
+func (a *App) applyExitPasswordChange() {
+	password := a.exitPassInput
+	switch {
+	case strings.TrimSpace(password) == "":
+		a.exitPassError = "请输入新密码"
+	case password != a.exitPassConfirm:
+		a.exitPassError = "两次输入的密码不一致"
+	default:
+		targets := a.exitPassTargets
+		a.exitPassOpen = false
+		a.exitPassInput, a.exitPassConfirm, a.exitPassError = "", "", ""
+		a.sendControlEnvelope(protocol.MsgExitPasswordReset, map[string]any{"password": password}, targets)
+		a.statusNote = fmt.Sprintf("已向 %d 台学生机下发新的管理密码", len(targets))
+		a.Invalidate()
+		return
+	}
+	a.Invalidate()
+}
+
+func (a *App) buildExitPasswordModal(c *ui.Context, pal theme.Palette) {
+	title := "修改学生端管理密码"
+	if len(a.exitPassTargets) > 1 {
+		title = fmt.Sprintf("修改学生端管理密码（%d 台）", len(a.exitPassTargets))
+	}
+	ui.Column(c).Width(380).Background(pal.Canvas).Border(1, pal.CardBorder).Radius(4).Padding(16).Gap(10).Children(func() {
+		ui.Text(c, title).FontSize(15).Bold()
+		ui.Text(c, "新密码会覆盖所选学生机当前的退出密码和参数设置密码。").FontSize(11).TextColor(pal.TextMuted)
+		ui.TextInput(c, &a.exitPassInput).Password().FillWidth().Placeholder("新密码").AutoFocus()
+		ui.TextInput(c, &a.exitPassConfirm).Password().FillWidth().Placeholder("再次输入新密码")
+		if a.exitPassError != "" {
+			ui.Text(c, a.exitPassError).FontSize(12).TextColor(ui.Hex("#B42318"))
+		}
+		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
+			if ui.Button(c, "取消").Clicked() {
+				a.exitPassOpen = false
+			}
+			if ui.PrimaryButton(c, "确定").Clicked() {
+				a.applyExitPasswordChange()
+			}
+		})
+	})
+}
+
 // openBatchRename opens the per-device rename list for the selected students.
 // Offline ones are left out: the name would revert when they reconnect.
 func (a *App) openBatchRename(targets []string) {
@@ -426,6 +490,9 @@ func (a *App) attachStudentContextMenu(elem ui.Element, st core.StudentInfo) {
 		}
 		if batch && m.Item(prefix+"修改设备名称...").Chosen() {
 			a.openBatchRename(targets)
+		}
+		if m.Item(prefix + "修改管理密码...").Chosen() {
+			a.openExitPasswordDialog(targets)
 		}
 		if !batch {
 			if m.Item("远程控制").Chosen() {

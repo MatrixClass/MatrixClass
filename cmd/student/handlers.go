@@ -298,7 +298,17 @@ func (rt *Runtime) wireHandlers() {
 				_ = sess.SendEnvelope(reply)
 			}
 		case protocol.MsgExitPasswordReset:
-			rt.App.ResetExitPassword()
+			var req struct {
+				Password string `json:"password"`
+			}
+			_ = json.Unmarshal(env.Payload, &req)
+			if req.Password == "" {
+				rt.App.ResetExitPassword()
+			} else if err := rt.App.SetExitPassword(req.Password); err != nil {
+				rt.App.SetStatusNote("修改管理密码失败: " + err.Error())
+			} else {
+				rt.App.SetStatusNote("教师已修改学生端管理密码")
+			}
 		case protocol.MsgDeviceRename:
 			var req struct {
 				Name string `json:"name"`

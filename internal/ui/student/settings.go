@@ -251,6 +251,15 @@ func (a *App) saveExitPassword(raw string) error {
 	return nil
 }
 
+// SetExitPassword replaces the stored password with one the teacher pushed,
+// so machines set up with different passwords can be unified remotely.
+func (a *App) SetExitPassword(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return errors.New("密码不能为空")
+	}
+	return a.saveExitPassword(raw)
+}
+
 func (a *App) clearExitPassword() {
 	a.mu.Lock()
 	a.exitPasswordHash = ""

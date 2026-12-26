@@ -255,6 +255,11 @@ type App struct {
 	renameTarget             string
 	renameInput              string
 	renameBatch              []renameEntry
+	exitPassOpen             bool
+	exitPassTargets          []string
+	exitPassInput            string
+	exitPassConfirm          string
+	exitPassError            string
 	classOpen                bool
 	classEditIdx             int
 	classNameInput           string
@@ -863,6 +868,13 @@ func (a *App) View(c *ui.Context) {
 	})
 	if !a.renameOpen {
 		a.renameBatch = nil
+	}
+
+	ui.Modal(c, &a.exitPassOpen, func() {
+		a.buildExitPasswordModal(c, pal)
+	})
+	if !a.exitPassOpen {
+		a.exitPassTargets = nil
 	}
 
 	ui.Modal(c, &a.pickerOpen, func() {

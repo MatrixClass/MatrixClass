@@ -242,6 +242,29 @@ func TestStudentExitPasswordResetClearsStoredPassword(t *testing.T) {
 	}
 }
 
+func TestStudentTeacherSetExitPasswordReplacesStoredPassword(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "student-exit-password.sha256")
+	app := New(Options{ExitPasswordPath: path})
+	if err := app.saveExitPassword("old-pass"); err != nil {
+		t.Fatalf("save exit password: %v", err)
+	}
+	if err := app.SetExitPassword("new-pass"); err != nil {
+		t.Fatalf("SetExitPassword: %v", err)
+	}
+	if app.verifyExitPassword("old-pass") {
+		t.Fatal("old password must stop working after the teacher sets a new one")
+	}
+	if !app.verifyExitPassword("new-pass") {
+		t.Fatal("new password must verify")
+	}
+	if err := app.SetExitPassword("  "); err == nil {
+		t.Fatal("expected a blank password to be rejected")
+	}
+	if reloaded := New(Options{ExitPasswordPath: path}); !reloaded.verifyExitPassword("new-pass") {
+		t.Fatal("new password must persist across restarts")
+	}
+}
+
 func TestStudentAppStartCloseIsIdempotentAndCancelsHomework(t *testing.T) {
 	files := &blockingStudentFiles{started: make(chan struct{}), cancelled: make(chan struct{})}
 	app := New(Options{StudentID: "stu", Services: Services{Files: files}})
