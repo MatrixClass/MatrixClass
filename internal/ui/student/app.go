@@ -71,6 +71,7 @@ type App struct {
 
 	opts                Services
 	win                 *mygo.Window
+	panelWin            *mygo.Window // framed window that hosts the dialog modes
 	toastWin            *mygo.Window
 	connectionNoticeWin *mygo.Window
 	tray                *mygo.Tray
@@ -152,6 +153,7 @@ type App struct {
 	volume              float64
 
 	lastWinMode      int
+	lastPanelMode    int
 	lastWinCollapsed bool
 	lastWinBcastWin  bool
 	lastWinDocked    bool
@@ -245,6 +247,7 @@ func New(opts Options) *App {
 		examAnswers:       make(map[string]string),
 		recentNotices:     []string{"欢迎加入 矩联电子教室 MatrixClass"},
 		lastWinMode:       -1,
+		lastPanelMode:     -1,
 	}
 	app.loadNetworkConfig()
 	app.loadUpdateSource()
@@ -292,6 +295,8 @@ func (a *App) Close() error {
 	cancel := a.lifecycleCancel
 	barCancel := a.barWatchCancel
 	a.barWatchCancel = nil
+	panel := a.panelWin
+	a.panelWin = nil
 	toast := a.toastWin
 	connectionNotice := a.connectionNoticeWin
 	fileWin := a.fileReceiveWin
@@ -314,7 +319,7 @@ func (a *App) Close() error {
 	if barCancel != nil {
 		barCancel()
 	}
-	for _, w := range []*mygo.Window{toast, connectionNotice, fileWin, homeworkWin, exitWin} {
+	for _, w := range []*mygo.Window{panel, toast, connectionNotice, fileWin, homeworkWin, exitWin} {
 		if w != nil {
 			w.Destroy()
 		}
@@ -442,10 +447,14 @@ func (a *App) InstallTray() {
 func (a *App) Invalidate() {
 	a.mu.Lock()
 	w := a.win
+	pw := a.panelWin
 	hw := a.homeworkSubmitWin
 	a.mu.Unlock()
 	if w != nil {
 		w.Invalidate()
+	}
+	if pw != nil {
+		pw.Invalidate()
 	}
 	if hw != nil {
 		hw.Invalidate()
@@ -550,7 +559,23 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 		a.lastWinDocked = docked
 		a.lastWinForce = forced
 	}
+	panelWin := a.panelWin
 	a.mu.Unlock()
+
+	if isPanelMode(mode) {
+		// Dialog modes get a framed window of their own; the bar hides.
+		w.Hide()
+		a.syncPanelWindow(mode, show, focus)
+		return
+	}
+	if panelWin != nil && panelWin.IsVisible() {
+		panelWin.Hide()
+	}
+	if isPanelMode(prevMode) {
+		// Leaving a dialog mode shows the bar again even when the caller did
+		// not ask for a show.
+		show = true
+	}
 
 	if changed {
 		// Resizing adds WS_THICKFRAME, which draws the Windows 7 Aero glass
@@ -669,6 +694,82 @@ func (a *App) syncWindowOnMain(w *mygo.Window, show, focus bool) {
 	}
 	if focus {
 		w.Focus()
+	}
+}
+
+// isPanelMode reports whether mode is a dialog shown in a framed window of its
+// own rather than in the frameless floating bar.
+func isPanelMode(mode int) bool {
+	switch mode {
+	case ModeExam, ModeCheckIn, ModeChat, ModeHomeworkSubmit:
+		return true
+	}
+	return false
+}
+
+// syncPanelWindow shows a dialog mode in a normal framed window (title bar and
+// borders) and keeps it sized for the mode. Main thread only.
+func (a *App) syncPanelWindow(mode int, show, focus bool) {
+	a.mu.Lock()
+	pw := a.panelWin
+	last := a.lastPanelMode
+	a.mu.Unlock()
+	if pw == nil {
+		pw = mygo.NewWindow(mygo.WindowOptions{
+			Title:         "矩联电子教室 MatrixClass - 学生端",
+			Width:         560,
+			Height:        420,
+			Frameless:     false,
+			AlwaysOnTop:   true,
+			SkipTaskbar:   true,
+			Content:       ui.View(a.View),
+		})
+		pw.OnClose(func(e *mygo.CloseEvent) {
+			if a.ExitAuthorized() {
+				return
+			}
+			e.PreventDefault()
+			a.OpenMode(ModeBar)
+		})
+		a.mu.Lock()
+		a.panelWin = pw
+		a.mu.Unlock()
+	}
+	if last != mode {
+		pw.SetFullScreen(false)
+		pw.SetClosable(true)
+		switch mode {
+		case ModeCheckIn:
+			pw.SetTitle("课堂电子点名签到")
+			pw.SetAlwaysOnTop(true)
+			pw.SetMinimumSize(380, 270)
+			pw.SetContentSize(420, 310)
+		case ModeExam:
+			pw.SetTitle("随堂测验")
+			pw.SetAlwaysOnTop(true)
+			pw.SetMinimumSize(520, 380)
+			pw.SetContentSize(640, 460)
+		case ModeChat:
+			pw.SetTitle("课堂消息")
+			pw.SetAlwaysOnTop(false)
+			pw.SetMinimumSize(460, 340)
+			pw.SetContentSize(560, 420)
+		case ModeHomeworkSubmit:
+			pw.SetTitle("作业提交")
+			pw.SetAlwaysOnTop(false)
+			pw.SetMinimumSize(460, 340)
+			pw.SetContentSize(560, 420)
+		}
+		pw.Center()
+		a.mu.Lock()
+		a.lastPanelMode = mode
+		a.mu.Unlock()
+	}
+	if show {
+		pw.Show()
+	}
+	if focus {
+		pw.Focus()
 	}
 }
 

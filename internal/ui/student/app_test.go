@@ -787,6 +787,19 @@ func TestStudentWindowTaskbarButtonOnlyForWindowedBroadcastAndTheatre(t *testing
 	}
 }
 
+func TestStudentDialogModesGetTheirOwnFramedWindow(t *testing.T) {
+	for _, m := range []int{ModeExam, ModeCheckIn, ModeChat, ModeHomeworkSubmit} {
+		if !isPanelMode(m) {
+			t.Fatalf("mode %d must show in the framed dialog window", m)
+		}
+	}
+	for _, m := range []int{ModeBar, ModeBroadcast, ModeLock, ModeTheatre} {
+		if isPanelMode(m) {
+			t.Fatalf("mode %d must stay in the frameless bar/broadcast window", m)
+		}
+	}
+}
+
 func TestStudentTheatreStateBeforeWindowIsKept(t *testing.T) {
 	app := newTestStudentApp()
 	app.SetTheatreState(core.TheatreState{Playing: true, Position: 12, StreamURL: "http://127.0.0.1:1/video", SessionStream: true})

@@ -70,7 +70,7 @@ func (a *App) showConnectionNotice() {
 				AlwaysOnTop:   true,
 				SkipTaskbar:   true,
 				DisableResize: true,
-				Frameless:     true,
+				Frameless:     false,
 				Content:       ui.View(a.ConnectionNoticeView),
 			})
 			a.mu.Lock()
