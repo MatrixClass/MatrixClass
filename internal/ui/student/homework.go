@@ -11,6 +11,7 @@ import (
 
 	"nexlab/internal/core"
 	"nexlab/internal/ui/theme"
+	"nexlab/internal/ui/winfit"
 )
 
 func (a *App) buildHomeworkView(c *ui.Context, pal theme.Palette) {
@@ -158,7 +159,7 @@ func (a *App) OpenHomeworkSubmitWindow() {
 			existing.Focus()
 			return
 		}
-		newHW := mygo.NewWindow(mygo.WindowOptions{
+		newHW := mygo.NewWindow(winfit.Apply(mygo.WindowOptions{
 			Title:       "提交作业",
 			Width:       480,
 			Height:      420,
@@ -167,7 +168,7 @@ func (a *App) OpenHomeworkSubmitWindow() {
 			Frameless:   false,
 			AlwaysOnTop: true,
 			Content:     ui.View(a.HomeworkSubmitView),
-		})
+		}))
 		newHW.OnFileDrop(func(e *mygo.FileDropEvent) {
 			if e == nil || len(e.Paths) == 0 {
 				return

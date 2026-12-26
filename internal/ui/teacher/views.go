@@ -173,7 +173,7 @@ func (a *App) buildSeatMapTab(c *ui.Context, pal theme.Palette, students []core.
 		a.attachMarqueeElement(scroll, "", students)
 		scroll.Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, "设备视图").FontSize(15).Bold()
+				ui.Text(c, "设备视图").FontSize(15).Bold().SingleLine()
 				ui.Badge(c, fmt.Sprintf("显示 %d 台", len(students)))
 				if selCount := a.selectedCount(); selCount > 0 {
 					ui.Badge(c, fmt.Sprintf("已选 %d 台", selCount)).Background(pal.Selection).TextColor(pal.Accent)
@@ -187,7 +187,10 @@ func (a *App) buildSeatMapTab(c *ui.Context, pal theme.Palette, students []core.
 					a.autoLayoutSeats()
 				}
 				ui.Spacer(c)
-				ui.Text(c, "提示：Ctrl+左键多选、Ctrl+A全选、点空白处取消、右键批量操作").FontSize(11).TextColor(pal.TextMuted)
+				// The hint would wrap and squeeze the title on a narrow window.
+				if w := scroll.Bounds().W; w == 0 || w >= 760 {
+					ui.Text(c, "提示：Ctrl+左键多选、Ctrl+A全选、点空白处取消、右键批量操作").FontSize(11).TextColor(pal.TextMuted).SingleLine()
+				}
 			})
 
 			if len(students) == 0 {

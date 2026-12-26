@@ -9,6 +9,7 @@ import (
 
 	"nexlab/internal/protocol"
 	"nexlab/internal/ui/theme"
+	"nexlab/internal/ui/winfit"
 )
 
 // SetConnectionState updates the student connection indicator and owns the
@@ -61,7 +62,7 @@ func (a *App) showConnectionNotice() {
 		x := wa.X + (wa.Width-noticeW)/2
 		y := wa.Y + (wa.Height-noticeH)/2
 		if notice == nil {
-			notice = mygo.NewWindow(mygo.WindowOptions{
+			notice = mygo.NewWindow(winfit.Apply(mygo.WindowOptions{
 				Title:         "矩联电子教室 - 连接状态",
 				Width:         noticeW,
 				Height:        noticeH,
@@ -72,7 +73,7 @@ func (a *App) showConnectionNotice() {
 				DisableResize: true,
 				Frameless:     false,
 				Content:       ui.View(a.ConnectionNoticeView),
-			})
+			}))
 			a.mu.Lock()
 			a.connectionNoticeWin = notice
 			a.mu.Unlock()

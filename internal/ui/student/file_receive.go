@@ -10,6 +10,7 @@ import (
 	"nexlab/internal/core"
 	"nexlab/internal/protocol"
 	"nexlab/internal/ui/theme"
+	"nexlab/internal/ui/winfit"
 )
 
 type receiveFileItem struct {
@@ -141,7 +142,7 @@ func (a *App) ensureFileReceiveWindowOnMain() {
 		frw.Invalidate()
 		return
 	}
-	frw = mygo.NewWindow(mygo.WindowOptions{
+	frw = mygo.NewWindow(winfit.Apply(mygo.WindowOptions{
 		Title:       "文件接收队列",
 		Width:       520,
 		Height:      420,
@@ -150,7 +151,7 @@ func (a *App) ensureFileReceiveWindowOnMain() {
 		Frameless:   false,
 		AlwaysOnTop: true,
 		Content:     ui.View(a.FileReceiveView),
-	})
+	}))
 	frw.OnClosed(func() {
 		a.mu.Lock()
 		if a.fileReceiveWin == frw {

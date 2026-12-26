@@ -15,6 +15,7 @@ import (
 	"nexlab/internal/exitpass"
 	"nexlab/internal/transport"
 	"nexlab/internal/ui/theme"
+	"nexlab/internal/ui/winfit"
 	"nexlab/internal/updates"
 )
 
@@ -343,7 +344,7 @@ func (a *App) showPasswordWindow(mode string) {
 			minWindowHeight = 380
 		}
 		if w == nil {
-			w = mygo.NewWindow(mygo.WindowOptions{
+			w = mygo.NewWindow(winfit.Apply(mygo.WindowOptions{
 				Title:       passwordWindowTitle(mode),
 				Width:       420,
 				Height:      windowHeight,
@@ -352,7 +353,7 @@ func (a *App) showPasswordWindow(mode string) {
 				AlwaysOnTop: true,
 				Frameless:   false,
 				Content:     ui.View(a.ExitPasswordView),
-			})
+			}))
 			w.SetClosable(false)
 			w.OnClosed(func() {
 				a.mu.Lock()
@@ -588,7 +589,7 @@ func (a *App) showSettingsWindow() {
 			return
 		}
 		if w == nil {
-			w = mygo.NewWindow(mygo.WindowOptions{Title: "学生端参数设置", Width: 480, Height: 540, MinWidth: 420, MinHeight: 480, AlwaysOnTop: true, Frameless: false, Content: ui.View(a.SettingsView)})
+			w = mygo.NewWindow(winfit.Apply(mygo.WindowOptions{Title: "学生端参数设置", Width: 480, Height: 540, MinWidth: 420, MinHeight: 480, AlwaysOnTop: true, Frameless: false, Content: ui.View(a.SettingsView)}))
 			w.OnClosed(func() {
 				a.mu.Lock()
 				if a.settingsWin == w {

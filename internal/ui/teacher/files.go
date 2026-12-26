@@ -13,6 +13,7 @@ import (
 	"nexlab/internal/core"
 	"nexlab/internal/protocol"
 	"nexlab/internal/ui/theme"
+	"nexlab/internal/ui/winfit"
 )
 
 func (a *App) buildFilesTab(c *ui.Context, pal theme.Palette) {
@@ -125,7 +126,7 @@ func (a *App) OpenFileDistributeWindow() {
 		fw.Focus()
 		return
 	}
-	fw = mygo.NewWindow(mygo.WindowOptions{
+	fw = mygo.NewWindow(winfit.Apply(mygo.WindowOptions{
 		Title:     "文件分发 - 上传队列",
 		Width:     560,
 		Height:    500,
@@ -133,7 +134,7 @@ func (a *App) OpenFileDistributeWindow() {
 		MinHeight: 400,
 		Frameless: false,
 		Content:   ui.View(a.FileDistributeView),
-	})
+	}))
 	fw.OnFileDrop(func(e *mygo.FileDropEvent) {
 		if e == nil || len(e.Paths) == 0 {
 			return

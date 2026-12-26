@@ -20,6 +20,7 @@ import (
 	"nexlab/internal/ui/demo"
 	"nexlab/internal/ui/theme"
 	"nexlab/internal/ui/teacher"
+	"nexlab/internal/ui/winfit"
 )
 
 // version is stamped at link time with -X main.version by the build scripts.
@@ -155,7 +156,7 @@ func main() {
 	}()
 
 	mygo.App.WhenReady(func() {
-		win := mygo.NewWindow(mygo.WindowOptions{
+		win := mygo.NewWindow(winfit.Apply(mygo.WindowOptions{
 			Title:     windowTitle,
 			Width:     1280,
 			Height:    800,
@@ -164,19 +165,19 @@ func main() {
 			StateKey:  "nexlab-teacher-main-v3",
 			Hidden:    app.LoginRequired(),
 			Content:   ui.View(app.View),
-		})
+		}))
 		winRef = win
 		app.AttachWindow(win)
 		app.InstallTray()
 		if app.LoginRequired() {
-			loginWin = mygo.NewWindow(mygo.WindowOptions{
+			loginWin = mygo.NewWindow(winfit.Apply(mygo.WindowOptions{
 				Title:     "矩联电子教室 MatrixClass - 教师端 登录",
 				Width:     460,
 				Height:    400,
 				MinWidth:  420,
 				MinHeight: 360,
 				Content:   ui.View(app.ViewLogin),
-			})
+			}))
 			_ = loginWin.SetIcon(theme.AppIconPNG(true))
 			loginWin.OnClosed(func() {
 				if loginDone {

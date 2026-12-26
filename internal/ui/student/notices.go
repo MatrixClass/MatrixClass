@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"nexlab/internal/ui/theme"
+	"nexlab/internal/ui/winfit"
 )
 
 func (a *App) SetStatusNote(note string) {
@@ -55,7 +56,7 @@ func (a *App) ShowTeacherNotice(sender, text string) {
 		tw := a.toastWin
 		a.mu.Unlock()
 		if tw == nil {
-			tw = mygo.NewWindow(mygo.WindowOptions{
+			tw = mygo.NewWindow(winfit.Apply(mygo.WindowOptions{
 				Title:         "课堂消息提醒",
 				Width:         toastW,
 				Height:        toastH,
@@ -66,7 +67,7 @@ func (a *App) ShowTeacherNotice(sender, text string) {
 				SkipTaskbar:   true,
 				DisableResize: true,
 				Content:       ui.View(a.ToastView),
-			})
+			}))
 			a.mu.Lock()
 			a.toastWin = tw
 			a.mu.Unlock()

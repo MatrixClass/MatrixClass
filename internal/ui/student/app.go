@@ -15,6 +15,7 @@ import (
 	"nexlab/internal/exitpass"
 	"nexlab/internal/transport"
 	"nexlab/internal/ui/theme"
+	"nexlab/internal/ui/winfit"
 	"nexlab/internal/updates"
 )
 
@@ -737,7 +738,7 @@ func (a *App) syncPanelWindow(mode int, show, focus bool) {
 	last := a.lastPanelMode
 	a.mu.Unlock()
 	if pw == nil {
-		pw = mygo.NewWindow(mygo.WindowOptions{
+		pw = mygo.NewWindow(winfit.Apply(mygo.WindowOptions{
 			Title:         "矩联电子教室 MatrixClass - 学生端",
 			Width:         560,
 			Height:        420,
@@ -745,7 +746,7 @@ func (a *App) syncPanelWindow(mode int, show, focus bool) {
 			AlwaysOnTop:   true,
 			SkipTaskbar:   true,
 			Content:       ui.View(a.View),
-		})
+		}))
 		pw.OnClose(func(e *mygo.CloseEvent) {
 			if a.ExitAuthorized() {
 				return

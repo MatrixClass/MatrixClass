@@ -10,6 +10,7 @@ import (
 
 	"nexlab/internal/core"
 	"nexlab/internal/ui/theme"
+	"nexlab/internal/ui/winfit"
 )
 
 // FocusGuard blocks the shortcuts used to leave a forced full-screen broadcast.
@@ -152,14 +153,14 @@ func (a *App) ensureScreenWindowOnMain(idx int, windowed, forced bool) {
 
 	if w == nil {
 		index := idx
-		w = mygo.NewWindow(mygo.WindowOptions{
+		w = mygo.NewWindow(winfit.Apply(mygo.WindowOptions{
 			Title:       "屏幕广播",
 			Width:       1280,
 			Height:      720,
 			Frameless:   true,
 			AlwaysOnTop: true,
 			Content:     ui.View(func(c *ui.Context) { a.buildScreenWindowView(c, index) }),
-		})
+		}))
 		w.OnClosed(func() {
 			a.mu.Lock()
 			if a.screenWins[index] == w {

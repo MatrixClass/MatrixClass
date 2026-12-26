@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"nexlab/internal/ui/winfit"
 	"nexlab/internal/updatepkg"
 )
 
@@ -83,7 +84,7 @@ func (checker *Checker) Attach(ctx context.Context, parent *mygo.Window, role, v
 			session, cancel := context.WithCancel(ctx)
 			panel := &updateWindow{ctx: session, checker: checker, role: role, version: version, release: release, name: installer(role, release), source: NewSource(release.prefix)}
 			active = panel
-			panel.win = mygo.NewWindow(mygo.WindowOptions{Title: "MatrixClass 软件更新", Width: 560, Height: 490, MinWidth: 500, MinHeight: 420, AlwaysOnTop: role == "student", Content: ui.View(panel.view)})
+			panel.win = mygo.NewWindow(winfit.Apply(mygo.WindowOptions{Title: "MatrixClass 软件更新", Width: 560, Height: 490, MinWidth: 500, MinHeight: 420, AlwaysOnTop: role == "student", Content: ui.View(panel.view)}))
 			stop := context.AfterFunc(ctx, func() { panel.win.Destroy() })
 			panel.win.OnClosed(func() { stop(); cancel(); active = nil })
 		})

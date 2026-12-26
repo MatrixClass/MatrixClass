@@ -22,6 +22,7 @@ import (
 	"nexlab/internal/transport"
 	"nexlab/internal/ui/demo"
 	"nexlab/internal/ui/student"
+	"nexlab/internal/ui/winfit"
 )
 
 var version = "0.1.0"
@@ -181,7 +182,7 @@ func main() {
 		if barX < wa.X {
 			barX = wa.X
 		}
-		win := mygo.NewWindow(mygo.WindowOptions{
+		win := mygo.NewWindow(winfit.Apply(mygo.WindowOptions{
 			Title:         "矩联电子教室 MatrixClass - 学生端",
 			Width:         barW,
 			Height:        10, // folded trigger strip; the bar expands on hover
@@ -198,7 +199,7 @@ func main() {
 			DisableResize: true,
 			AlwaysOnTop:   true,
 			Content:       ui.View(app.View),
-		})
+		}))
 		app.AttachWindow(win)
 		app.InstallTray()
 		app.EnsureExitPasswordConfigured()
@@ -296,13 +297,13 @@ func runUninstallPasswordVerification(securePath, passwordPath string) int {
 	mygo.App.SetName("矩联电子教室 MatrixClass - 卸载验证")
 
 	mygo.App.WhenReady(func() {
-		win := mygo.NewWindow(mygo.WindowOptions{
+		win := mygo.NewWindow(winfit.Apply(mygo.WindowOptions{
 			Title:       "矩联电子教室 MatrixClass - 卸载验证",
 			Width:       420,
 			Height:      250,
 			SkipTaskbar: true,
 			Content:     ui.View(app.View),
-		})
+		}))
 		app.AttachWindow(win)
 		win.Hide()
 		app.RequestExit()
