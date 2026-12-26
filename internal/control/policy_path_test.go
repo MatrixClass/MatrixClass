@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"nexlab/internal/core"
 )
@@ -192,8 +193,12 @@ func TestSignatureCacheMissesAfterReplacementWithSameSizeAndMtime(t *testing.T) 
 	}
 
 	// Replace the binary with the same size and restore its mtime: only the
-	// NTFS change time still tells the two apart.
+	// NTFS change time still tells the two apart. NTFS change times advance with
+	// the system clock tick, so wait one tick: a replacement written in the same
+	// tick as the original keeps the same change time (16 of 20 tight-loop writes
+	// did on Win10) and the cache legitimately hits.
 	verdict = SignatureInfo{Signed: true, Valid: false}
+	time.Sleep(20 * time.Millisecond)
 	if err := os.WriteFile(app, []byte("malware!"), 0o644); err != nil {
 		t.Fatal(err)
 	}
