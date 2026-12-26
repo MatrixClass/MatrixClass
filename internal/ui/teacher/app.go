@@ -242,6 +242,9 @@ type App struct {
 	remoteCmdWorkDir         string
 	remoteAppPicked          string
 	networkConfigOpen        bool
+	renameOpen               bool
+	renameTarget             string
+	renameInput              string
 	networkModeInput         string
 	networkInterfaceInput    string
 	networkIgnoreVirtual     bool
@@ -795,6 +798,10 @@ func (a *App) View(c *ui.Context) {
 	}
 	ui.Modal(c, &a.networkConfigOpen, func() {
 		a.buildNetworkConfigModal(c, pal)
+	})
+
+	ui.Modal(c, &a.renameOpen, func() {
+		a.buildRenameModal(c, pal)
 	})
 
 	ui.Modal(c, &a.pickerOpen, func() {

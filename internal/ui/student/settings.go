@@ -526,6 +526,17 @@ func (a *App) saveDeviceName(raw string) error {
 	return nil
 }
 
+// SetDeviceName applies a device name pushed by the teacher and persists it.
+func (a *App) SetDeviceName(raw string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.saveDeviceName(raw); err != nil {
+		return err
+	}
+	a.deviceNameInput = a.machineName
+	return nil
+}
+
 // MachineName is the device name the teacher sees; it is registered on connect.
 func (a *App) MachineName() string {
 	a.mu.Lock()

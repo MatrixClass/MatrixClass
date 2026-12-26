@@ -99,4 +99,16 @@ func TestStudentDeviceNameSettingOverridesHostname(t *testing.T) {
 	if reopened.MachineName() != "LAB-PC01" {
 		t.Fatalf("hostname must clear the override, got %q", reopened.MachineName())
 	}
+	// The teacher pushes a name over MsgDeviceRename.
+	if err := reopened.SetDeviceName("301-02"); err != nil {
+		t.Fatalf("SetDeviceName: %v", err)
+	}
+	if reopened.MachineName() != "301-02" || reopened.deviceNameInput != "301-02" {
+		t.Fatalf("pushed name not applied: %q / %q", reopened.MachineName(), reopened.deviceNameInput)
+	}
+	again := New(opts)
+	defer again.Close()
+	if again.MachineName() != "301-02" {
+		t.Fatalf("pushed name not persisted: %q", again.MachineName())
+	}
 }

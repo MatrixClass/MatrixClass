@@ -125,6 +125,28 @@ func (rt *Runtime) syncGuardConfig(rule core.PolicyRule) {
 	}
 }
 
+// sendRegistration announces this machine to the teacher with its current
+// device name; it is re-sent when the teacher renames the machine.
+func (rt *Runtime) sendRegistration(sess core.Session, mac string) {
+	channel := rt.App.Channel()
+	env, err := protocol.NewEnvelope(protocol.MsgStudentRegister, rt.studentID, core.StudentInfo{
+		ID:          rt.studentID,
+		StudentNo:   rt.studentNo,
+		MachineName: rt.App.MachineName(),
+		MAC:         mac,
+		Channel:     channel,
+		Status:      core.StatusOnline,
+	})
+	if err == nil {
+		env.Channel = channel
+		env.Timestamp = time.Now().UnixMilli()
+		if err := sess.SendEnvelope(env); err != nil {
+			log.Printf("student registration failed: %v", err)
+			_ = sess.Close()
+		}
+	}
+}
+
 func (rt *Runtime) wireHandlers() {
 	rt.Transport.OnSession(func(sess core.Session) {
 		rt.stopMonitorStream()
@@ -137,22 +159,7 @@ func (rt *Runtime) wireHandlers() {
 		}
 		rt.App.SetStatusNote("已连接频道: " + channel)
 		rt.goLifecycle(func(ctx context.Context) { rt.acceptFileStreams(ctx, sess) })
-		env, err := protocol.NewEnvelope(protocol.MsgStudentRegister, rt.studentID, core.StudentInfo{
-			ID:          rt.studentID,
-			StudentNo:   rt.studentNo,
-			MachineName: rt.App.MachineName(),
-			MAC:         mac,
-			Channel:     channel,
-			Status:      core.StatusOnline,
-		})
-		if err == nil {
-			env.Channel = channel
-			env.Timestamp = time.Now().UnixMilli()
-			if err := sess.SendEnvelope(env); err != nil {
-				log.Printf("student registration failed: %v", err)
-				_ = sess.Close()
-			}
-		}
+		rt.sendRegistration(sess, mac)
 	})
 
 	rt.Transport.OnMulticastData(func(data []byte) {
@@ -292,6 +299,20 @@ func (rt *Runtime) wireHandlers() {
 			}
 		case protocol.MsgExitPasswordReset:
 			rt.App.ResetExitPassword()
+		case protocol.MsgDeviceRename:
+			var req struct {
+				Name string `json:"name"`
+			}
+			if json.Unmarshal(env.Payload, &req) == nil {
+				if err := rt.App.SetDeviceName(req.Name); err != nil {
+					rt.App.SetStatusNote("修改设备名称失败: " + err.Error())
+				} else {
+					rt.App.SetStatusNote("教师已修改设备名称为: " + rt.App.MachineName())
+					mac := transport.WakeMAC(rt.Transport.NetworkStatus().LocalAddress, sess.RemoteAddr(), rt.Transport.NetworkConfig())
+					rt.sendRegistration(sess, mac)
+					rt.App.Invalidate()
+				}
+			}
 		case protocol.MsgStudentNetworkConfig:
 			var cfg transport.NetworkConfig
 			if json.Unmarshal(env.Payload, &cfg) == nil {

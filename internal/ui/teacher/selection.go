@@ -2,10 +2,12 @@ package teacher
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"nexlab/internal/core"
+	"nexlab/internal/protocol"
 	"nexlab/internal/ui/theme"
 )
 
@@ -277,6 +279,50 @@ func (a *App) drawMarqueeOverlay(c *ui.Context, pal theme.Palette, scrollBounds 
 		Border(1, pal.Accent).Radius(2)
 }
 
+func (a *App) buildRenameModal(c *ui.Context, pal theme.Palette) {
+	ui.Column(c).Width(380).Background(pal.Canvas).Border(1, pal.CardBorder).Radius(4).Padding(16).Gap(10).Children(func() {
+		ui.Text(c, "修改设备名称").FontSize(15).Bold()
+		ui.Text(c, "学生端保存后立即生效，并作为教师端设备列表显示的名称。").FontSize(11).TextColor(pal.TextMuted)
+		inp := ui.TextInput(c, &a.renameInput).FillWidth().Placeholder("设备名称").AutoFocus()
+		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
+			if ui.Button(c, "取消").Clicked() {
+				a.renameOpen = false
+			}
+			if inp.Submitted() || ui.PrimaryButton(c, "确定").Clicked() {
+				a.applyDeviceRename()
+			}
+		})
+	})
+}
+
+// applyDeviceRename pushes the new device name to the target student and
+// updates the local record so the card reflects it before the re-register.
+func (a *App) applyDeviceRename() {
+	name := strings.TrimSpace(a.renameInput)
+	target := a.renameTarget
+	if name == "" {
+		a.statusNote = "设备名称不能为空"
+		return
+	}
+	a.renameOpen = false
+	a.sendControlEnvelope(protocol.MsgDeviceRename, map[string]any{"name": name}, []string{target})
+	if a.opts.Classroom != nil {
+		for _, st := range a.opts.Classroom.ListStudents() {
+			if st.ID != target {
+				continue
+			}
+			st.MachineName = name
+			a.opts.Classroom.UpsertStudent(st)
+			if a.store != nil {
+				_ = a.store.UpsertStudent(st)
+			}
+			break
+		}
+	}
+	a.statusNote = "已修改设备名称: " + name
+	a.Invalidate()
+}
+
 func (a *App) attachStudentContextMenu(elem ui.Element, st core.StudentInfo) {
 	elem.ContextMenu(func(m *ui.Menu) {
 		if !a.isSelected(st.ID) {
@@ -304,6 +350,13 @@ func (a *App) attachStudentContextMenu(elem ui.Element, st core.StudentInfo) {
 			}
 			if m.Item("指定为学生演示").Chosen() {
 				a.ToggleStudentDemo(st.ID)
+			}
+			// An offline machine cannot take the new name; it would come back
+			// with its old one.
+			if st.Status != core.StatusOffline && m.Item("修改设备名称...").Chosen() {
+				a.renameTarget = st.ID
+				a.renameInput = st.MachineName
+				a.renameOpen = true
 			}
 		}
 		m.Separator()

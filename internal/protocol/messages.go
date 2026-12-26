@@ -88,6 +88,7 @@ const (
 	MsgExamReopen      MsgType = 68
 	MsgBroadcastStatus MsgType = 69
 	MsgExamRejected    MsgType = 70
+	MsgDeviceRename    MsgType = 71
 )
 
 var (

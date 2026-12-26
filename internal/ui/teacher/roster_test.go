@@ -39,6 +39,40 @@ func TestCheckInStartCarriesTheClassRoster(t *testing.T) {
 	}
 }
 
+func TestTeacherRenamesDeviceAndPushesIt(t *testing.T) {
+	app, tr, room := newCheckInApp(t)
+	room.SubmitCheckIn("stu-01", "李四", "20260102")
+	app.renameTarget = "stu-01"
+	app.renameInput = " 301-02 "
+	app.applyDeviceRename()
+
+	var sent string
+	deadline := time.Now().Add(2 * time.Second)
+	for sent == "" && time.Now().Before(deadline) {
+		for _, env := range tr.Broadcasts() {
+			if env.Type != protocol.MsgDeviceRename {
+				continue
+			}
+			var req struct {
+				Name string `json:"name"`
+			}
+			if err := json.Unmarshal(env.Payload, &req); err != nil {
+				t.Fatalf("decode rename: %v", err)
+			}
+			sent = req.Name
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if sent != "301-02" {
+		t.Fatalf("pushed device name = %q", sent)
+	}
+	for _, st := range room.ListStudents() {
+		if st.ID == "stu-01" && st.MachineName != "301-02" {
+			t.Fatalf("local record not updated: %q", st.MachineName)
+		}
+	}
+}
+
 func TestDeviceCardShowsCheckedInIdentity(t *testing.T) {
 	app, _, room := newCheckInApp(t)
 	room.SubmitCheckIn("stu-01", "张三", "20260101")
