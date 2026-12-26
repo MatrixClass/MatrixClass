@@ -43,3 +43,17 @@ func ParseRoster(text string) []RosterEntry {
 	}
 	return out
 }
+
+// ClassRoster is one saved class: its name and its roster text (one student per
+// line, 学号,姓名,班级).
+type ClassRoster struct {
+	Name   string `json:"name"`
+	Roster string `json:"roster"`
+}
+
+// ClassBook holds the teacher's classes and the name of the active one; check-in
+// only ever uses the active class.
+type ClassBook struct {
+	Active  string        `json:"active"`
+	Classes []ClassRoster `json:"classes"`
+}

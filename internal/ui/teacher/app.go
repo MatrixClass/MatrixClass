@@ -223,6 +223,7 @@ type App struct {
 	allowedAppsInput  string
 	blockedSitesInput string
 	rosterInput       string
+	classBook         core.ClassBook
 	allowedSitesInput string
 	// verifySignatures 要求白名单内的程序带有效数字签名（Windows Authenticode），
 	// 防止学生用同名程序或替换文件绕过白名单。仅白名单模式生效。
@@ -246,6 +247,10 @@ type App struct {
 	renameTarget             string
 	renameInput              string
 	renameBatch              []renameEntry
+	classOpen                bool
+	classEditIdx             int
+	classNameInput           string
+	classRosterInput         string
 	networkModeInput         string
 	networkInterfaceInput    string
 	networkIgnoreVirtual     bool
@@ -335,6 +340,7 @@ func New(opts Options) *App {
 		channel:                  opts.Channel,
 		dark:                     false,
 		channelModal:             opts.PromptChannel,
+		classEditIdx:             classModeList,
 		channelInput:             opts.Channel,
 		channelNum:               parseChannelNum(opts.Channel),
 		authUsername:             "admin",
@@ -508,6 +514,7 @@ func (a *App) loadPersistedState() {
 		if cfg.Roster != "" {
 			a.rosterInput = cfg.Roster
 		}
+		a.loadClassBook(cfg.Classes)
 		if cfg.LockMessage != "" {
 			a.lockMessage = cfg.LockMessage
 		}
@@ -571,6 +578,7 @@ func (a *App) savePersistedSettings() error {
 		return nil
 	}
 	return a.store.SaveSettings(store.TeacherSettings{
+		Classes:            a.encodeClassBook(),
 		Channel:            a.persistedChannel(),
 		AuthUsername:       a.authUsername,
 		AuthPasswordHash:   a.authPasswordHash,
@@ -799,6 +807,10 @@ func (a *App) View(c *ui.Context) {
 	}
 	ui.Modal(c, &a.networkConfigOpen, func() {
 		a.buildNetworkConfigModal(c, pal)
+	})
+
+	ui.Modal(c, &a.classOpen, func() {
+		a.buildClassModal(c, pal)
 	})
 
 	ui.Modal(c, &a.renameOpen, func() {

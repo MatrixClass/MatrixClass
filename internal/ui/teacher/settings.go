@@ -20,6 +20,7 @@ import (
 
 // openSettings shows the settings modal with the channel draft reset.
 func (a *App) openSettings() {
+	a.syncClassBook()
 	a.updateDraft = updates.NewSource(a.updatePrefix)
 	a.autoCheckDraft = a.autoCheck
 	a.fingerprintDraft = a.fingerprintEnabled
@@ -179,7 +180,14 @@ func (a *App) buildSettingsClassroomPage(c *ui.Context, pal theme.Palette) {
 		}
 	})
 	ui.Divider(c)
-	ui.Text(c, "班级名单").FontSize(12).Bold()
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Text(c, "班级名单（当前激活班级："+a.classBook.Active+"）").FontSize(12).Bold()
+		ui.Spacer(c)
+		if ui.Button(c, "管理班级...").Padding(4, 10).Clicked() {
+			a.settingsOpen = false
+			a.openClassManager()
+		}
+	})
 	ui.Text(c, "一行一条：学号,姓名,班级（学号或班级可省略），也可导入 Excel（.xlsx，三列：学号、姓名、班级）。发起点名时下发学生端，学生在名单里选自己签到。").FontSize(11).TextColor(pal.TextMuted)
 	ui.TextArea(c, &a.rosterInput).Placeholder("20260101,张三,计算机1班").Height(90).FillWidth()
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -198,6 +206,11 @@ func (a *App) buildSettingsClassroomPage(c *ui.Context, pal theme.Palette) {
 
 // openRosterFilePicker loads a text/CSV/Excel roster into the settings draft.
 func (a *App) openRosterFilePicker() {
+	a.openRosterFilePickerInto(&a.rosterInput)
+}
+
+// openRosterFilePickerInto loads a roster file into the given text field.
+func (a *App) openRosterFilePickerInto(target *string) {
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Title:   "选择班级名单文件",
@@ -212,7 +225,7 @@ func (a *App) openRosterFilePicker() {
 			return
 		}
 		a.runOnUI(func() {
-			a.rosterInput = text
+			*target = text
 			if n := len(core.ParseRoster(text)); n > 0 {
 				a.statusNote = fmt.Sprintf("已从名单文件导入 %d 人", n)
 			}

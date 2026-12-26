@@ -197,6 +197,83 @@ func TestBatchRenameListsEachOnlineDeviceSeparately(t *testing.T) {
 	}
 }
 
+func TestClassManagerActivatesOneRosterAtATime(t *testing.T) {
+	app, tr, _ := newCheckInApp(t)
+	db, err := store.Open(filepath.Join(t.TempDir(), "teacher.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer db.Close()
+	app.store = db
+	app.rosterInput = "20260101,张三,计算机1班"
+
+	app.openClassManager()
+	if len(app.classBook.Classes) != 1 || app.classBook.Active != "班级 1" {
+		t.Fatalf("old roster must become 班级 1: %+v", app.classBook)
+	}
+	app.newClass()
+	app.classNameInput = "计算机2班"
+	app.classRosterInput = "20260102,李四,计算机2班\n20260103,王五,计算机2班"
+	app.saveClassEdit()
+	if len(app.classBook.Classes) != 2 {
+		t.Fatalf("classes = %+v", app.classBook.Classes)
+	}
+	// A new class does not steal the active mark.
+	if app.classBook.Active != "班级 1" || app.rosterInput != "20260101,张三,计算机1班" {
+		t.Fatalf("active changed by creating a class: %+v", app.classBook)
+	}
+
+	app.activateClass(1)
+	if app.classBook.Active != "计算机2班" || len(core.ParseRoster(app.rosterInput)) != 2 {
+		t.Fatalf("activate failed: active=%q roster=%q", app.classBook.Active, app.rosterInput)
+	}
+	tester := ui.NewTester(app.View, 1400, 900)
+	tester.Frame()
+	if !tester.HasText("管理班级") || !tester.HasText("计算机2班") || !tester.HasText("班级 1") {
+		t.Fatal("class manager must list both classes")
+	}
+
+	app.StartCheckIn()
+	var roster []core.RosterEntry
+	deadline := time.Now().Add(2 * time.Second)
+	for len(roster) == 0 && time.Now().Before(deadline) {
+		for _, env := range tr.Broadcasts() {
+			if env.Type != protocol.MsgCheckInStart {
+				continue
+			}
+			var req struct {
+				Roster []core.RosterEntry `json:"roster"`
+			}
+			if err := json.Unmarshal(env.Payload, &req); err != nil {
+				t.Fatalf("decode check-in start: %v", err)
+			}
+			roster = req.Roster
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(roster) != 2 || roster[0].Name != "李四" || roster[1].Name != "王五" {
+		t.Fatalf("check-in must send only the active class roster, got %+v", roster)
+	}
+
+	cfg, ok, err := db.LoadSettings()
+	if err != nil || !ok {
+		t.Fatalf("LoadSettings: %v ok=%v", err, ok)
+	}
+	var saved core.ClassBook
+	if err := json.Unmarshal([]byte(cfg.Classes), &saved); err != nil {
+		t.Fatalf("decode saved classes %q: %v", cfg.Classes, err)
+	}
+	if saved.Active != "计算机2班" || len(saved.Classes) != 2 || len(core.ParseRoster(saved.Classes[0].Roster)) != 1 {
+		t.Fatalf("saved class book = %+v", saved)
+	}
+
+	// Deleting the active class falls back to the first remaining one.
+	app.deleteClass(1)
+	if app.classBook.Active != "班级 1" || app.rosterInput != "20260101,张三,计算机1班" || len(app.classBook.Classes) != 1 {
+		t.Fatalf("after delete: %+v roster=%q", app.classBook, app.rosterInput)
+	}
+}
+
 func TestDeviceCardShowsCheckedInIdentity(t *testing.T) {
 	app, _, room := newCheckInApp(t)
 	room.SubmitCheckIn("stu-01", "张三", "20260101")
