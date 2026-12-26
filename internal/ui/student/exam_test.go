@@ -4,8 +4,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"nexlab/internal/core"
 	"nexlab/internal/exam"
+	"nexlab/internal/ui/demo"
 )
 
 func TestExamLocksAfterSubmitAndUnlocksOnTeacherReopen(t *testing.T) {
@@ -62,5 +65,54 @@ func TestExamExpiresAtDeadlineUnlessReopened(t *testing.T) {
 	defer app.mu.Unlock()
 	if app.examLockedLocked(time.Now()) {
 		t.Fatal("teacher reopen must allow late submission")
+	}
+}
+
+func TestExamRejectionRollsBackSubmittedState(t *testing.T) {
+	svc := exam.NewService()
+	paper := core.ExamPaper{ID: "paper-reject", DurationSec: 0, Questions: []core.ExamQuestion{{ID: "q1", Kind: core.QuestionSingle, Prompt: "1+1", Options: []string{"1", "2"}, Answer: []string{"2"}, Points: 10}}}
+	svc.PublishPaper(paper)
+	app := New(Options{
+		StudentID: "stu-01", Channel: "301机房",
+		Services: Services{
+			Transport: demo.NewTransport("301机房", 1), Media: demo.NewMedia(), Control: demo.NewControl(),
+			Classroom: demo.NewClassroom(), Files: demo.NewFileTransfer(), Exam: svc,
+		},
+	})
+	defer app.Close()
+	app.HandleExamPublished(paper)
+	app.mu.Lock()
+	app.examAnswers["q1"] = "2"
+	app.mu.Unlock()
+	app.SubmitExam()
+
+	// A late submission is refused by the teacher: the client must stop
+	// claiming it was submitted.
+	app.mu.Lock()
+	app.examDeadline = time.Now().Add(-time.Minute)
+	app.mu.Unlock()
+	app.HandleExamRejected(core.ExamRejection{PaperID: paper.ID, Code: "closed"})
+	app.mu.Lock()
+	if app.examResult != nil || app.examRejected != "closed" {
+		app.mu.Unlock()
+		t.Fatalf("closed rejection must roll back: result=%v rejected=%q", app.examResult, app.examRejected)
+	}
+	app.mu.Unlock()
+	tester := ui.NewTester(app.View, 920, 560)
+	tester.Frame()
+	if tester.HasText("已提交") || !tester.HasText("提交未被教师端接受") {
+		t.Fatal("rejected late sheet must not look submitted")
+	}
+
+	// "locked" means the teacher already holds this student's sheet: keep it.
+	sub := core.ExamSubmission{PaperID: paper.ID, StudentID: "stu-01"}
+	app.mu.Lock()
+	app.examResult = &sub
+	app.mu.Unlock()
+	app.HandleExamRejected(core.ExamRejection{PaperID: paper.ID, Code: "locked"})
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	if app.examResult == nil {
+		t.Fatal("locked rejection must keep the submitted state")
 	}
 }

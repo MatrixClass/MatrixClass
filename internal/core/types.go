@@ -288,6 +288,15 @@ type ExamSubmission struct {
 	EssayScores map[string]int `json:"essay_scores,omitempty"`
 }
 
+// ExamRejection is the teacher's refusal of a student submission. Code is
+// "closed" (deadline passed), "locked" (a submission already exists) or
+// "rejected" (anything else); the student client rolls back its local
+// "submitted" state on anything but "locked".
+type ExamRejection struct {
+	PaperID string `json:"paper_id"`
+	Code    string `json:"code"`
+}
+
 type ExamStats struct {
 	PaperID        string             `json:"paper_id"`
 	TotalSubmitted int                `json:"total_submitted"`

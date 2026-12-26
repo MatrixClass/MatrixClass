@@ -19,6 +19,7 @@ import (
 	"nexlab/internal/filetransfer"
 	"nexlab/internal/media"
 	"nexlab/internal/protocol"
+	"nexlab/internal/store"
 	"nexlab/internal/transport"
 	"nexlab/internal/ui/student"
 )
@@ -740,5 +741,90 @@ func TestPolicySnapshotOnKCPRegistration(t *testing.T) {
 				t.Fatalf("missing %s policy: %v", expected, ctx.Err())
 			}
 		}
+	}
+}
+
+func TestLateExamAnswerIsRejectedWithReplyAndReopenAccepted(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	address := freeUDPAddr(t)
+	db, err := store.Open(filepath.Join(t.TempDir(), "teacher.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	server, err := NewRuntimeWithStore("1", "exam-test", "teacher", t.TempDir(), db, false, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	if err := server.Start(ctx, address, "teacher"); err != nil {
+		t.Fatal(err)
+	}
+	client := transport.NewManager(transport.WithTeacherAddr(address), transport.WithDiscoveryConfig(transport.DiscoveryConfig{Port: 0}))
+	defer client.Close()
+	rejected := make(chan core.ExamRejection, 4)
+	client.OnEnvelope(func(_ core.Session, env protocol.Envelope) {
+		if env.Type != protocol.MsgExamRejected {
+			return
+		}
+		var rej core.ExamRejection
+		if json.Unmarshal(env.Payload, &rej) == nil {
+			select {
+			case rejected <- rej:
+			case <-ctx.Done():
+			}
+		}
+	})
+	if err := client.StartStudent(ctx, "1"); err != nil {
+		t.Fatal(err)
+	}
+	registration, err := protocol.NewEnvelope(protocol.MsgStudentRegister, "late-student", core.StudentInfo{ID: "late-student", Channel: "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SendTo("", registration); err != nil {
+		t.Fatal(err)
+	}
+	waitForTeacherCondition(t, 2*time.Second, func() bool { return len(server.Classroom.ListStudents()) == 1 })
+
+	paper := core.ExamPaper{ID: "late-paper", Title: "late", DurationSec: 60, PublishedAt: time.Now().Add(-10 * time.Minute),
+		Questions: []core.ExamQuestion{{ID: "q1", Kind: core.QuestionSingle, Prompt: "1+1", Options: []string{"1", "2"}, Answer: []string{"2"}, Points: 5}}}
+	server.Exam.PublishPaper(paper)
+	answer, err := protocol.NewEnvelope(protocol.MsgExamAnswer, "late-student", core.ExamSubmission{
+		PaperID: "late-paper", StudentID: "late-student", Answers: map[string][]string{"q1": {"2"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SendTo("", answer); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case rej := <-rejected:
+		if rej.Code != "closed" || rej.PaperID != "late-paper" {
+			t.Fatalf("unexpected rejection: %+v", rej)
+		}
+	case <-ctx.Done():
+		t.Fatal("late answer got no rejection reply")
+	}
+	if stats := server.Exam.ComputeStats("late-paper"); stats.TotalSubmitted != 0 {
+		t.Fatalf("late answer was recorded: %+v", stats)
+	}
+
+	// Teacher reopens the student: the resubmission is accepted and the
+	// persisted unlock is cleared again.
+	if err := server.Exam.ReopenSubmission("late-paper", "late-student"); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Store.SaveExamReopened("late-paper", "late-student"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SendTo("", answer); err != nil {
+		t.Fatal(err)
+	}
+	waitForTeacherCondition(t, 2*time.Second, func() bool { return server.Exam.ComputeStats("late-paper").TotalSubmitted == 1 })
+	if ids, err := server.Store.LoadExamReopened("late-paper"); err != nil || len(ids) != 0 {
+		t.Fatalf("reopen flag not cleared after submit: ids=%v err=%v", ids, err)
 	}
 }

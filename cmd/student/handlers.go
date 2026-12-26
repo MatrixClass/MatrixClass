@@ -330,6 +330,11 @@ func (rt *Runtime) wireHandlers() {
 			if err := json.Unmarshal(env.Payload, &result); err == nil {
 				rt.App.HandleExamResult(result)
 			}
+		case protocol.MsgExamRejected:
+			var rej core.ExamRejection
+			if err := json.Unmarshal(env.Payload, &rej); err == nil {
+				rt.App.HandleExamRejected(rej)
+			}
 		case protocol.MsgExamReopen:
 			var req struct {
 				PaperID string `json:"paper_id"`

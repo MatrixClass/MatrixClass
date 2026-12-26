@@ -43,6 +43,7 @@ func (a *App) buildExamView(c *ui.Context, pal theme.Palette) {
 		reopened := a.examReopened
 		deadline := a.examDeadline
 		graded := a.examGraded
+		rejected := a.examRejected
 		var essayScores map[string]int
 		if graded && a.examResult != nil {
 			essayScores = a.examResult.EssayScores
@@ -119,6 +120,8 @@ func (a *App) buildExamView(c *ui.Context, pal theme.Palette) {
 					grade = fmt.Sprintf("已评分 · 得分 %d / %d", a.examResult.Score, a.examResult.MaxScore)
 				}
 				ui.Badge(c, grade).Background(pal.Selection).TextColor(pal.Text)
+			case locked && rejected == "closed":
+				ui.Badge(c, "考试时间已到 · 提交未被教师端接受").Background(pal.Selection).TextColor(pal.Text)
 			case locked:
 				ui.Badge(c, "考试时间已到 · 已自动交卷").Background(pal.Selection).TextColor(pal.Text)
 			case !deadline.IsZero():
@@ -251,6 +254,7 @@ func (a *App) submitExamAnswersAtDeadline(allowExpired bool) {
 	a.examReopened = false
 	a.examSubmitting = false
 	a.examGraded = false
+	a.examRejected = ""
 	a.statusNote = "测验已提交，等待教师评分"
 	a.mu.Unlock()
 	a.Invalidate()
@@ -292,6 +296,33 @@ func (a *App) HandleExamResult(result core.ExamSubmission) {
 	a.Invalidate()
 }
 
+// HandleExamRejected rolls back the local "submitted" state when the teacher
+// refused the answer sheet (deadline passed, paper gone), so the client stops
+// showing a submission the teacher never recorded. "locked" means the teacher
+// already holds this student's sheet, which is what the client shows anyway.
+func (a *App) HandleExamRejected(rej core.ExamRejection) {
+	if rej.Code == "locked" {
+		return
+	}
+	a.mu.Lock()
+	if a.activePaper == nil || (rej.PaperID != "" && a.activePaper.ID != rej.PaperID) {
+		a.mu.Unlock()
+		return
+	}
+	a.examResult = nil
+	a.examSubmitting = false
+	a.examGraded = false
+	a.examReopened = false
+	a.examRejected = rej.Code
+	if rej.Code == "closed" {
+		a.statusNote = "提交未送达：已超过截止时间，教师端未记录本次答卷"
+	} else {
+		a.statusNote = "提交未送达，请重新提交"
+	}
+	a.mu.Unlock()
+	a.Invalidate()
+}
+
 // HandleExamPublished is called when the teacher distributes a paper. A new
 // paper id resets answers/result; receiving the same paper again (for example
 // after a reconnect) keeps existing progress.
@@ -303,6 +334,7 @@ func (a *App) HandleExamPublished(paper core.ExamPaper) {
 		a.examReopened = false
 		a.examSubmitting = false
 		a.examGraded = false
+		a.examRejected = ""
 	}
 	p := paper
 	a.activePaper = &p
@@ -331,6 +363,7 @@ func (a *App) ReopenExam(paperID string) {
 	a.examReopened = true
 	a.examSubmitting = false
 	a.examGraded = false
+	a.examRejected = ""
 	a.statusNote = "教师已解锁本科目，可修改后重新提交"
 	a.mu.Unlock()
 	a.Invalidate()

@@ -184,6 +184,9 @@ type App struct {
 	lastChatCount     int
 	examResult        *core.ExamSubmission
 	examGraded        bool
+	// examRejected holds the teacher's rejection code ("closed" / "rejected")
+	// for the current paper; empty once a submission was accepted.
+	examRejected string
 	examReopened      bool
 	examSubmitting    bool
 	examDeadline      time.Time

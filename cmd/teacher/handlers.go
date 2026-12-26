@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net"
 	"time"
 
 	"nexlab/internal/core"
+	"nexlab/internal/exam"
 	"nexlab/internal/filetransfer"
 	"nexlab/internal/protocol"
 	"nexlab/internal/transport"
@@ -205,10 +207,25 @@ func (rt *Runtime) wireHandlers() {
 				graded, err := rt.Exam.SubmitAnswerChecked(sub, time.Now())
 				if err != nil {
 					log.Printf("reject exam answer from %s: %v", studentID, err)
+					// Tell the student, so the client does not keep showing a
+					// submission the teacher never recorded.
+					rejection := core.ExamRejection{PaperID: sub.PaperID, Code: "rejected"}
+					switch {
+					case errors.Is(err, exam.ErrSubmissionLocked):
+						rejection.Code = "locked"
+					case errors.Is(err, exam.ErrExamClosed):
+						rejection.Code = "closed"
+					}
+					if rej, rerr := protocol.NewEnvelope(protocol.MsgExamRejected, rt.teacherID, rejection); rerr == nil {
+						rej.Channel = rt.channel
+						rej.Timestamp = time.Now().UnixMilli()
+						_ = sess.SendEnvelope(rej)
+					}
 					break
 				}
 				if rt.Store != nil {
 					_ = rt.Store.SaveExamSubmission(graded)
+					_ = rt.Store.DeleteExamReopened(graded.PaperID, graded.StudentID)
 				}
 			}
 		case protocol.MsgFileRetryReq:
