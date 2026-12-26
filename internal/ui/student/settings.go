@@ -120,6 +120,18 @@ func (a *App) loadExitPasswordHash() string {
 // verifyExitPassword checks raw against the stored hash. A successful match
 // against a legacy unsalted SHA-256 value upgrades it to a salted hash on a
 // best-effort basis.
+// setExitPasswordError stores the message and repaints the password window;
+// without the repaint a wrong password looked like a dead button.
+func (a *App) setExitPasswordError(msg string) {
+	a.mu.Lock()
+	a.exitPasswordError = msg
+	w := a.exitPasswordWin
+	a.mu.Unlock()
+	if w != nil {
+		w.Invalidate()
+	}
+}
+
 func (a *App) verifyExitPassword(raw string) bool {
 	a.mu.Lock()
 	stored := a.exitPasswordHash
@@ -324,8 +336,8 @@ func (a *App) showPasswordWindow(mode string) {
 		return
 	}
 	mainWin.Update(func() {
-		windowHeight := 250
-		minWindowHeight := 220
+		windowHeight := 280
+		minWindowHeight := 250
 		if setup {
 			windowHeight = 420
 			minWindowHeight = 380
@@ -370,6 +382,11 @@ func (a *App) ExitPasswordView(c *ui.Context) {
 	mode := a.passwordMode
 	errText := a.exitPasswordError
 	a.mu.Unlock()
+	showErr := func() {
+		if errText != "" {
+			ui.Text(c, errText).FontSize(12).TextColor(ui.Hex("#B42318"))
+		}
+	}
 	ui.Column(c).Fill().Padding(20).Gap(12).Background(theme.GetPalette(false).Canvas).Children(func() {
 		if setup {
 			ui.Text(c, "首次启动：设置学生端参数").FontSize(17).Bold()
@@ -381,17 +398,18 @@ func (a *App) ExitPasswordView(c *ui.Context) {
 			if a.trust != nil {
 				ui.TextInput(c, &a.trustInput).Placeholder("教师端指纹（可选，留空时按教师端设置决定是否绑定）").FillWidth()
 			}
+			showErr()
 			if ui.PrimaryButton(c, "保存并连接").Clicked() {
 				if strings.TrimSpace(a.exitPasswordInput) == "" || a.exitPasswordInput != a.exitPasswordConfirm {
-					a.exitPasswordError = "两次输入的密码不一致或为空"
+					a.setExitPasswordError("两次输入的密码不一致或为空")
 				} else if err := a.saveTrustedFingerprint(a.trustInput); err != nil {
-					a.exitPasswordError = err.Error()
+					a.setExitPasswordError(err.Error())
 				} else if err := a.saveChannel(a.channelInput); err != nil {
-					a.exitPasswordError = err.Error()
+					a.setExitPasswordError(err.Error())
 				} else if changed, err := a.saveSetupTeacherIP(); err != nil {
-					a.exitPasswordError = err.Error()
+					a.setExitPasswordError(err.Error())
 				} else if err := a.saveExitPassword(a.exitPasswordInput); err != nil {
-					a.exitPasswordError = "保存失败: " + err.Error()
+					a.setExitPasswordError("保存失败: " + err.Error())
 				} else {
 					a.passwordMode = passwordModeExit
 					// 改过教师机 IP 时 ApplyNetworkConfig 已经触发重连，别再连一次。
@@ -405,9 +423,10 @@ func (a *App) ExitPasswordView(c *ui.Context) {
 			ui.Text(c, "参数设置需要密码").FontSize(17).Bold()
 			ui.Text(c, "请输入学生端密码后进入参数设置。").FontSize(12).TextColor(theme.GetPalette(false).TextMuted)
 			ui.TextInput(c, &a.exitPasswordInput).Password().Placeholder("学生端密码").FillWidth().AutoFocus()
+			showErr()
 			if ui.PrimaryButton(c, "验证并继续").Clicked() {
 				if !a.verifyExitPassword(a.exitPasswordInput) {
-					a.exitPasswordError = "密码错误"
+					a.setExitPasswordError("密码错误")
 				} else {
 					a.mu.Lock()
 					a.passwordMode = passwordModeExit
@@ -426,9 +445,10 @@ func (a *App) ExitPasswordView(c *ui.Context) {
 			ui.Text(c, "退出学生端").FontSize(17).Bold()
 			ui.Text(c, "请输入学生端密码后关闭学生端。").FontSize(12).TextColor(theme.GetPalette(false).TextMuted)
 			ui.TextInput(c, &a.exitPasswordInput).Password().Placeholder("学生端密码").FillWidth().AutoFocus()
+			showErr()
 			if ui.PrimaryButton(c, "确认退出").Clicked() {
 				if !a.verifyExitPassword(a.exitPasswordInput) {
-					a.exitPasswordError = "密码错误"
+					a.setExitPasswordError("密码错误")
 				} else {
 					a.mu.Lock()
 					a.exitAuthorized = true
@@ -440,9 +460,6 @@ func (a *App) ExitPasswordView(c *ui.Context) {
 			if ui.Button(c, "取消").Clicked() {
 				a.closeExitPasswordWindow()
 			}
-		}
-		if errText != "" {
-			ui.Text(c, errText).FontSize(12).TextColor(ui.Hex("#B42318"))
 		}
 	})
 }
