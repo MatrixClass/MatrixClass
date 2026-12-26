@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -826,5 +827,64 @@ func TestLateExamAnswerIsRejectedWithReplyAndReopenAccepted(t *testing.T) {
 	waitForTeacherCondition(t, 2*time.Second, func() bool { return server.Exam.ComputeStats("late-paper").TotalSubmitted == 1 })
 	if ids, err := server.Store.LoadExamReopened("late-paper"); err != nil || len(ids) != 0 {
 		t.Fatalf("reopen flag not cleared after submit: ids=%v err=%v", ids, err)
+	}
+}
+
+func TestStoppedBroadcastSendsNoHealthOnNextRegistration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	address := freeUDPAddr(t)
+	server, err := NewRuntime("1", "bcast-test", "teacher", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	if err := server.Start(ctx, address, "teacher"); err != nil {
+		t.Fatal(err)
+	}
+	client := transport.NewManager(transport.WithTeacherAddr(address), transport.WithDiscoveryConfig(transport.DiscoveryConfig{Port: 0}))
+	defer client.Close()
+	var mu sync.Mutex
+	statuses := 0
+	client.OnEnvelope(func(_ core.Session, env protocol.Envelope) {
+		if env.Type == protocol.MsgBroadcastStatus {
+			mu.Lock()
+			statuses++
+			mu.Unlock()
+		}
+	})
+	count := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return statuses
+	}
+	register := func() {
+		registration, err := protocol.NewEnvelope(protocol.MsgStudentRegister, "bcast-student", core.StudentInfo{ID: "bcast-student", Channel: "1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := client.SendTo("", registration); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := client.StartStudent(ctx, "1"); err != nil {
+		t.Fatal(err)
+	}
+	register()
+	waitForTeacherCondition(t, 2*time.Second, func() bool { return len(server.Classroom.ListStudents()) == 1 })
+
+	server.App.ToggleBroadcast()
+	server.App.ReportBroadcastHealth(core.BroadcastHealth{Active: true, Healthy: false, Message: "test failure"})
+	waitForTeacherCondition(t, 2*time.Second, func() bool { return count() > 0 })
+
+	// Stopping the broadcast clears the health snapshot; a student that
+	// registers afterwards must not receive the stale failure.
+	server.App.ToggleBroadcast()
+	time.Sleep(300 * time.Millisecond)
+	before := count()
+	register()
+	time.Sleep(600 * time.Millisecond)
+	if after := count(); after != before {
+		t.Fatalf("stopped broadcast pushed %d stale health statuses to a new registration", after-before)
 	}
 }
