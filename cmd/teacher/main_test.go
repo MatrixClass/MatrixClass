@@ -469,6 +469,13 @@ func TestEndToEndBroadcastBurstLatestFrameOverKCP(t *testing.T) {
 
 	const burstCount = 24
 	const markerPrefix = "BURST-SEQ-"
+	// The first multicast send enumerates the host's interfaces and builds the
+	// per-interface senders, which can take hundreds of ms on a machine with
+	// virtual adapters; send once outside the timed burst so the bound below
+	// measures the send path only.
+	if err := trRuntime.Transport.BroadcastMulticast(encoded); err != nil {
+		t.Fatalf("BroadcastMulticast warm-up failed: %v", err)
+	}
 	start := time.Now()
 	for i := 1; i <= burstCount; i++ {
 		pkt := make([]byte, len(encoded)+14)

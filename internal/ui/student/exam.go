@@ -120,8 +120,15 @@ func (a *App) buildExamView(c *ui.Context, pal theme.Palette) {
 					grade = fmt.Sprintf("已评分 · 得分 %d / %d", a.examResult.Score, a.examResult.MaxScore)
 				}
 				ui.Badge(c, grade).Background(pal.Selection).TextColor(pal.Text)
-			case locked && rejected == "closed":
-				ui.Badge(c, "考试时间已到 · 提交未被教师端接受").Background(pal.Selection).TextColor(pal.Text)
+			case rejected != "":
+				// The teacher refused the sheet. Say so at once: waiting for
+				// the local countdown to run out would keep showing 剩余 mm:ss
+				// (and an enabled 提交答卷) for a submission that never landed.
+				msg := "提交未被教师端接受 · 已超过截止时间"
+				if rejected != "closed" {
+					msg = "提交未被教师端接受 · 请重新提交"
+				}
+				ui.Badge(c, msg).Background(pal.Selection).TextColor(pal.Text)
 			case locked:
 				ui.Badge(c, "考试时间已到 · 已自动交卷").Background(pal.Selection).TextColor(pal.Text)
 			case !deadline.IsZero():
@@ -383,8 +390,10 @@ func (a *App) scheduleExamDeadlineLocked(paperID string) {
 	}
 	a.examTimer = time.AfterFunc(delay, func() {
 		a.mu.Lock()
+		// A sheet the teacher already refused is not sent again: the retry
+		// would only flip the UI back to "submitted" until the next refusal.
 		due := a.activePaper != nil && a.activePaper.ID == paperID &&
-			a.examResult == nil && !a.examReopened && !a.examSubmitting
+			a.examResult == nil && !a.examReopened && !a.examSubmitting && a.examRejected == ""
 		a.mu.Unlock()
 		if due {
 			a.submitExamAnswersAtDeadline(true)

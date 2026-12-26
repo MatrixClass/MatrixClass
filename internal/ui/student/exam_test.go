@@ -68,6 +68,54 @@ func TestExamExpiresAtDeadlineUnlessReopened(t *testing.T) {
 	}
 }
 
+func TestRejectedSubmissionIsNotResentAtDeadline(t *testing.T) {
+	svc := exam.NewService()
+	paper := core.ExamPaper{ID: "paper-retry", DurationSec: 60, Questions: []core.ExamQuestion{{ID: "q1", Kind: core.QuestionSingle, Prompt: "1+1", Options: []string{"1", "2"}, Answer: []string{"2"}, Points: 10}}}
+	svc.PublishPaper(paper)
+	app := New(Options{
+		StudentID: "stu-01", Channel: "301机房",
+		Services: Services{
+			Transport: demo.NewTransport("301机房", 1), Media: demo.NewMedia(), Control: demo.NewControl(),
+			Classroom: demo.NewClassroom(), Files: demo.NewFileTransfer(), Exam: svc,
+		},
+	})
+	defer app.Close()
+	app.HandleExamPublished(paper)
+	app.mu.Lock()
+	app.examAnswers["q1"] = "2"
+	app.mu.Unlock()
+	app.SubmitExam()
+	app.mu.Lock()
+	if app.examResult == nil {
+		app.mu.Unlock()
+		t.Fatal("first submission was not sent")
+	}
+	app.mu.Unlock()
+
+	app.HandleExamRejected(core.ExamRejection{PaperID: paper.ID, Code: "closed"})
+
+	// The countdown is still running: the refusal must be visible now, not
+	// only once the local deadline passes.
+	tester := ui.NewTester(app.View, 920, 560)
+	tester.Frame()
+	if !tester.HasText("提交未被教师端接受") || tester.HasText("剩余") {
+		t.Fatal("a refused sheet must show the refusal while the countdown still runs")
+	}
+
+	// The local deadline still comes: firing it must not send the refused
+	// sheet again (the retry would show 已提交 until the teacher refuses it).
+	app.mu.Lock()
+	app.examDeadline = time.Now().Add(100 * time.Millisecond)
+	app.scheduleExamDeadlineLocked(paper.ID)
+	app.mu.Unlock()
+	time.Sleep(400 * time.Millisecond)
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	if app.examResult != nil || app.examRejected != "closed" {
+		t.Fatalf("refused sheet was resent at the deadline: result=%v rejected=%q", app.examResult, app.examRejected)
+	}
+}
+
 func TestExamRejectionRollsBackSubmittedState(t *testing.T) {
 	svc := exam.NewService()
 	paper := core.ExamPaper{ID: "paper-reject", DurationSec: 0, Questions: []core.ExamQuestion{{ID: "q1", Kind: core.QuestionSingle, Prompt: "1+1", Options: []string{"1", "2"}, Answer: []string{"2"}, Points: 10}}}
