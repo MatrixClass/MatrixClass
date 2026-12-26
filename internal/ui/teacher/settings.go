@@ -1,8 +1,10 @@
 package teacher
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -178,11 +180,14 @@ func (a *App) buildSettingsClassroomPage(c *ui.Context, pal theme.Palette) {
 	})
 	ui.Divider(c)
 	ui.Text(c, "班级名单").FontSize(12).Bold()
-	ui.Text(c, "一行一条：学号,姓名,班级（学号或班级可省略）。发起点名时下发学生端，学生在名单里选自己签到。").FontSize(11).TextColor(pal.TextMuted)
+	ui.Text(c, "一行一条：学号,姓名,班级（学号或班级可省略），也可导入 Excel（.xlsx，三列：学号、姓名、班级）。发起点名时下发学生端，学生在名单里选自己签到。").FontSize(11).TextColor(pal.TextMuted)
 	ui.TextArea(c, &a.rosterInput).Placeholder("20260101,张三,计算机1班").Height(90).FillWidth()
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		if ui.Button(c, "从文件导入...").Padding(4, 10).Clicked() {
 			a.openRosterFilePicker()
+		}
+		if ui.Button(c, "下载 Excel 模板").Padding(4, 10).Clicked() {
+			a.saveRosterTemplate()
 		}
 		if ui.Button(c, "清空").Padding(4, 10).Clicked() {
 			a.rosterInput = ""
@@ -191,23 +196,73 @@ func (a *App) buildSettingsClassroomPage(c *ui.Context, pal theme.Palette) {
 	})
 }
 
-// openRosterFilePicker loads a text/CSV roster into the settings draft.
+// openRosterFilePicker loads a text/CSV/Excel roster into the settings draft.
 func (a *App) openRosterFilePicker() {
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Title:   "选择班级名单文件",
-			Filters: []mygo.FileFilter{{Name: "文本文件", Extensions: []string{"txt", "csv"}}},
+			Filters: []mygo.FileFilter{{Name: "名单文件 (Excel / 文本)", Extensions: []string{"xlsx", "xls", "txt", "csv"}}},
 		})
 		if err != nil || len(paths) == 0 {
 			return
 		}
-		data, err := os.ReadFile(paths[0])
+		text, err := rosterFromFile(paths[0])
 		if err != nil {
 			a.runOnUI(func() { a.statusNote = "读取名单失败: " + err.Error() })
 			return
 		}
-		text := strings.TrimSpace(string(data))
-		a.runOnUI(func() { a.rosterInput = text })
+		a.runOnUI(func() {
+			a.rosterInput = text
+			if n := len(core.ParseRoster(text)); n > 0 {
+				a.statusNote = fmt.Sprintf("已从名单文件导入 %d 人", n)
+			}
+		})
+	}()
+}
+
+// rosterFromFile reads a roster file: .xlsx worksheets are converted to the
+// text format, .xls is refused (no BIFF parser), anything else is text.
+func rosterFromFile(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".xlsx":
+		rows, err := core.ReadXLSX(data)
+		if err != nil {
+			return "", err
+		}
+		text := core.RosterText(core.RosterFromRows(rows))
+		if text == "" {
+			return "", errors.New("Excel 里没有读到学生名单，需要 学号、姓名、班级 三列")
+		}
+		return text, nil
+	case ".xls":
+		// shortcut: legacy BIFF .xls is not parsed; ask for a .xlsx save.
+		return "", errors.New("旧版 .xls 请在 WPS/Excel 里另存为 .xlsx 后再导入")
+	default:
+		return strings.TrimSpace(string(data)), nil
+	}
+}
+
+// saveRosterTemplate writes the example Excel roster template the teacher fills in.
+func (a *App) saveRosterTemplate() {
+	template := core.RosterTemplateXLSX()
+	go func() {
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Title:       "保存班级名单模板",
+			DefaultPath: "班级名单模板.xlsx",
+			Filters:     []mygo.FileFilter{{Name: "Excel 工作簿", Extensions: []string{"xlsx"}}},
+		})
+		if err != nil || path == "" {
+			return
+		}
+		note := "班级名单模板已保存: " + path
+		if werr := os.WriteFile(path, template, 0o644); werr != nil {
+			note = "保存模板失败: " + werr.Error()
+		}
+		a.runOnUI(func() { a.statusNote = note })
 	}()
 }
 
