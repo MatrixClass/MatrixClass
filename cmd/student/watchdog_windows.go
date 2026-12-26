@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -19,6 +20,7 @@ import (
 
 	"nexlab/internal/apppaths"
 	"nexlab/internal/exitpass"
+	"nexlab/internal/guard"
 	"nexlab/internal/logging"
 )
 
@@ -31,6 +33,104 @@ const (
 	windowsServiceDisplayName = "矩联电子教室 MatrixClass 学生端"
 	windowsServiceDescription = "矩联电子教室 MatrixClass 学生端守护：在用户桌面启动学生端，并在学生端被结束、崩溃或停止刷新心跳时自动重新拉起。"
 )
+
+const (
+	// studentServiceSDDL leaves stop/delete/reconfigure to SYSTEM only;
+	// Administrators and interactive users may query and start, and
+	// Administrators keep WRITE_DAC so the installer's -service uninstall can
+	// reset this DACL (reopenServiceACL). This is what makes sc stop /
+	// sc delete / sc config / services.msc / Task Manager 服务页 fail with
+	// access denied; an administrator who writes their own sdset can still
+	// undo it, so it raises the bar instead of blocking one.
+	studentServiceSDDL = "D:(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;SY)(A;;CCLCSWRPLOCRRCWD;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"
+	// defaultServiceSDDL is the SCM default DACL; stop/uninstall reset to it so
+	// the installer's own sc-equivalent calls keep working.
+	defaultServiceSDDL = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"
+)
+
+var (
+	advapi32                     = windows.NewLazySystemDLL("advapi32.dll")
+	procConvertStringSDToSD      = advapi32.NewProc("ConvertStringSecurityDescriptorToSecurityDescriptorW")
+	procSetServiceObjectSecurity = advapi32.NewProc("SetServiceObjectSecurity")
+)
+
+func parseSDDL(sddl string) (*windows.SECURITY_DESCRIPTOR, error) {
+	p, err := windows.UTF16PtrFromString(sddl)
+	if err != nil {
+		return nil, err
+	}
+	var sd *windows.SECURITY_DESCRIPTOR
+	ok, _, callErr := procConvertStringSDToSD.Call(uintptr(unsafe.Pointer(p)), 1, uintptr(unsafe.Pointer(&sd)), 0)
+	if ok == 0 {
+		return nil, fmt.Errorf("解析 SDDL %q 失败: %w", sddl, callErr)
+	}
+	return sd, nil
+}
+
+func freeSD(sd *windows.SECURITY_DESCRIPTOR) {
+	if sd != nil {
+		_, _ = windows.LocalFree(windows.Handle(unsafe.Pointer(sd)))
+	}
+}
+
+// setServiceSDDL replaces the service DACL; needs WRITE_DAC (sc sdset uses
+// the same call).
+func setServiceSDDL(h windows.Handle, sddl string) error {
+	sd, err := parseSDDL(sddl)
+	if err != nil {
+		return err
+	}
+	defer freeSD(sd)
+	ok, _, callErr := procSetServiceObjectSecurity.Call(uintptr(h), windows.DACL_SECURITY_INFORMATION, uintptr(unsafe.Pointer(sd)))
+	if ok == 0 {
+		return callErr
+	}
+	return nil
+}
+
+// reopenServiceACL restores the default DACL so an elevated installer can
+// open the service with stop/delete rights again. The owner (Administrators)
+// is implicitly allowed WRITE_DAC, which is all this needs.
+func reopenServiceACL() {
+	m, err := mgr.Connect()
+	if err != nil {
+		return
+	}
+	defer m.Disconnect()
+	name, err := windows.UTF16PtrFromString(windowsServiceName)
+	if err != nil {
+		return
+	}
+	h, err := windows.OpenService(m.Handle, name, windows.READ_CONTROL|windows.WRITE_DAC)
+	if err != nil {
+		return
+	}
+	defer windows.CloseServiceHandle(h)
+	_ = setServiceSDDL(h, defaultServiceSDDL)
+}
+
+// rehardenServiceACL runs as SYSTEM at service start: it repairs the DACL if
+// an administrator loosened it.
+func rehardenServiceACL() {
+	m, err := mgr.Connect()
+	if err != nil {
+		return
+	}
+	defer m.Disconnect()
+	name, err := windows.UTF16PtrFromString(windowsServiceName)
+	if err != nil {
+		return
+	}
+	h, err := windows.OpenService(m.Handle, name, windows.WRITE_DAC|windows.READ_CONTROL)
+	if err != nil {
+		log.Printf("service: 打开自身服务句柄失败: %v", err)
+		return
+	}
+	defer windows.CloseServiceHandle(h)
+	if err := setServiceSDDL(h, studentServiceSDDL); err != nil {
+		log.Printf("service: 加固服务权限失败: %v", err)
+	}
+}
 
 // detachProcessAttr starts the hidden "-watchdog" copy without a console window
 // and outside the client's process group.
@@ -87,6 +187,9 @@ func installStudentService() error {
 		return err
 	}
 	binaryPath := syscall.EscapeArg(exe) + " -service run"
+	// An installed service has its DACL hardened; reset it so this upgrade can
+	// open the service with stop/config rights.
+	reopenServiceACL()
 	m, err := mgr.Connect()
 	if err != nil {
 		return fmt.Errorf("连接服务管理器失败: %w", err)
@@ -125,6 +228,10 @@ func installStudentService() error {
 		{Type: mgr.ServiceRestart, Delay: 5 * time.Second},
 		{Type: mgr.ServiceRestart, Delay: 5 * time.Second},
 	}, 86400)
+	// Stop/delete/reconfigure are left to SYSTEM only (see studentServiceSDDL).
+	if err := setServiceSDDL(s.Handle, studentServiceSDDL); err != nil {
+		log.Printf("service: 加固服务权限失败: %v", err)
+	}
 	if err := s.Start(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
 		return fmt.Errorf("启动服务失败: %w", err)
 	}
@@ -134,6 +241,7 @@ func installStudentService() error {
 // uninstallStudentService stops the service (which ends the client it started)
 // and removes it from the service database.
 func uninstallStudentService() error {
+	reopenServiceACL()
 	m, err := mgr.Connect()
 	if err != nil {
 		return fmt.Errorf("连接服务管理器失败: %w", err)
@@ -163,6 +271,7 @@ func uninstallStudentService() error {
 }
 
 func stopStudentService() error {
+	reopenServiceACL()
 	m, err := mgr.Connect()
 	if err != nil {
 		return fmt.Errorf("连接服务管理器失败: %w", err)
@@ -183,12 +292,13 @@ func stopStudentService() error {
 type studentService struct{}
 
 type serviceSupervisor struct {
-	stopOnce sync.Once
-	stopCh   chan struct{}
-	doneCh   chan struct{}
-	mu       sync.Mutex
-	child    windows.Handle
-	childPID uint32
+	stopOnce   sync.Once
+	stopCh     chan struct{}
+	doneCh     chan struct{}
+	mu         sync.Mutex
+	child      windows.Handle
+	childPID   uint32
+	heartbeats []string // where the supervised client may refresh its guard heartbeat
 }
 
 func newServiceSupervisor() *serviceSupervisor {
@@ -211,14 +321,17 @@ func (s *serviceSupervisor) stop() {
 
 func (s *studentService) Execute(args []string, r <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
 	changes <- svc.Status{State: svc.StartPending}
+	rehardenServiceACL()
 	sup := newServiceSupervisor()
 	go exitpass.ServeAdminPipe(exitpass.New(exitpass.SecurePath(), ""), sup.childProcessID)
 	sup.start()
-	changes <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
+	changes <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown | svc.AcceptSessionChange}
 	for c := range r {
 		switch c.Cmd {
 		case svc.Interrogate:
 			changes <- c.CurrentStatus
+		case svc.SessionChange:
+			sup.followConsoleSession(c.EventType)
 		case svc.Stop, svc.Shutdown:
 			changes <- svc.Status{State: svc.StopPending}
 			sup.stop()
@@ -227,6 +340,53 @@ func (s *studentService) Execute(args []string, r <-chan svc.ChangeRequest, chan
 	}
 	sup.stop()
 	return false, 0
+}
+
+// followConsoleSession restarts the client in the session that just became the
+// console session. Without it, 切换用户 (Win+L, another account) leaves the
+// client running in the old, hidden session while the new desktop is free.
+func (s *serviceSupervisor) followConsoleSession(eventType uint32) {
+	if eventType != windows.WTS_CONSOLE_CONNECT && eventType != windows.WTS_SESSION_LOGON {
+		return
+	}
+	active := windows.WTSGetActiveConsoleSessionId()
+	s.mu.Lock()
+	h, pid := s.child, s.childPID
+	s.mu.Unlock()
+	if h == 0 {
+		return
+	}
+	var sid uint32
+	if err := windows.ProcessIdToSessionId(pid, &sid); err != nil || sid == active {
+		return
+	}
+	log.Printf("service: 控制台会话已切换到 %d（学生端在会话 %d），重新拉起学生端", active, sid)
+	_ = windows.TerminateProcess(h, 1)
+}
+
+// heartbeatCandidates lists where the client may refresh its guard heartbeat:
+// its data dir is the exe folder when the user can write there, otherwise
+// %AppData%\MatrixClass (apppaths.Resolve). The service runs as SYSTEM and
+// cannot resolve the logged-on user's folders itself.
+func heartbeatCandidates(profileDir string) []string {
+	var out []string
+	if exe, err := os.Executable(); err == nil {
+		out = append(out, guard.DefaultHeartbeatPath(filepath.Dir(exe)))
+	}
+	if profileDir != "" {
+		out = append(out, guard.DefaultHeartbeatPath(filepath.Join(profileDir, "AppData", "Roaming", "MatrixClass")))
+	}
+	return out
+}
+
+// heartbeatAlive reports whether the client still refreshes any heartbeat file.
+func heartbeatAlive(paths []string, now time.Time, staleAfter time.Duration) bool {
+	for _, p := range paths {
+		if guard.HeartbeatFresh(p, now, staleAfter) {
+			return true
+		}
+	}
+	return false
 }
 
 // loop launches the interactive client when none is running (session owned by
@@ -284,7 +444,7 @@ func (s *serviceSupervisor) loop() {
 				}
 				continue
 			}
-			h, pid, err := launchStudentInConsoleSession()
+			h, pid, profileDir, err := launchStudentInConsoleSession()
 			if err != nil {
 				// Nobody logged on yet, the session is switching, or the
 				// desktop is not ready: try again shortly.
@@ -299,6 +459,7 @@ func (s *serviceSupervisor) loop() {
 			s.mu.Lock()
 			s.child = h
 			s.childPID = pid
+			s.heartbeats = heartbeatCandidates(profileDir)
 			s.mu.Unlock()
 			log.Printf("service: 已在用户会话启动学生端 pid=%d", pid)
 			continue
@@ -311,6 +472,17 @@ func (s *serviceSupervisor) loop() {
 			continue
 		}
 		if event == uint32(windows.WAIT_TIMEOUT) {
+			// A suspended or frozen client is still alive: restart it once its
+			// heartbeat goes stale, the same rule the embedded watchdog uses.
+			if time.Since(launchedAt) >= guard.DefaultStaleAfter {
+				s.mu.Lock()
+				hbs := s.heartbeats
+				s.mu.Unlock()
+				if len(hbs) > 0 && !heartbeatAlive(hbs, time.Now(), guard.DefaultStaleAfter) {
+					log.Printf("service: 学生端心跳已失效（被挂起或卡死），结束进程后重新拉起")
+					killChild()
+				}
+			}
 			continue
 		}
 		var code uint32
@@ -359,20 +531,21 @@ func sleepOrStop(stopCh <-chan struct{}, d time.Duration) bool {
 // "-autostart -no-watchdog": the service (not the in-session watchdog)
 // supervises this launch. Privileged work (exit-password storage) is done by
 // the service itself, so the client stays a normal user like its UI peers.
-func launchStudentInConsoleSession() (windows.Handle, uint32, error) {
+func launchStudentInConsoleSession() (windows.Handle, uint32, string, error) {
 	self, err := os.Executable()
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, "", err
 	}
 	sessionID := windows.WTSGetActiveConsoleSessionId()
 	if sessionID == 0xFFFFFFFF {
-		return 0, 0, errors.New("没有活动的控制台会话")
+		return 0, 0, "", errors.New("没有活动的控制台会话")
 	}
 	primary, err := consoleUserToken(sessionID)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, "", err
 	}
 	defer primary.Close()
+	profileDir, _ := primary.GetUserProfileDirectory()
 	var env *uint16
 	if err := windows.CreateEnvironmentBlock(&env, primary, false); err != nil {
 		env = nil
@@ -382,11 +555,11 @@ func launchStudentInConsoleSession() (windows.Handle, uint32, error) {
 
 	cmdLine, err := windows.UTF16PtrFromString(syscall.EscapeArg(self) + " -autostart -no-watchdog")
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, "", err
 	}
 	desktop, err := windows.UTF16PtrFromString(`winsta0\default`)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, "", err
 	}
 	si := windows.StartupInfo{
 		Cb:      uint32(unsafe.Sizeof(windows.StartupInfo{})),
@@ -395,10 +568,10 @@ func launchStudentInConsoleSession() (windows.Handle, uint32, error) {
 	var pi windows.ProcessInformation
 	flags := uint32(windows.CREATE_UNICODE_ENVIRONMENT | windows.CREATE_NEW_PROCESS_GROUP)
 	if err := windows.CreateProcessAsUser(primary, nil, cmdLine, nil, nil, false, flags, env, nil, &si, &pi); err != nil {
-		return 0, 0, fmt.Errorf("CreateProcessAsUser: %w", err)
+		return 0, 0, "", fmt.Errorf("CreateProcessAsUser: %w", err)
 	}
 	windows.CloseHandle(pi.Thread)
-	return pi.Process, pi.ProcessId, nil
+	return pi.Process, pi.ProcessId, profileDir, nil
 }
 
 // consoleUserToken returns a primary token for the logged-on user's desktop
