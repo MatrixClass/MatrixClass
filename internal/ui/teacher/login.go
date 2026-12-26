@@ -87,6 +87,19 @@ func parseChannelNum(raw string) float64 {
 	return 1
 }
 
+// LoginRequired reports whether the standalone login window must be shown
+// before the main window (first launch and every launch with a saved password).
+func (a *App) LoginRequired() bool { return a.channelModal }
+
+// ViewLogin is the content of the standalone login window.
+func (a *App) ViewLogin(c *ui.Context) {
+	pal := theme.GetPalette(a.dark)
+	c.SetTheme(theme.Theme(a.dark))
+	ui.Column(c).Fill().Background(pal.Canvas).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+		a.buildChannelSelectModal(c, pal)
+	})
+}
+
 func (a *App) buildChannelSelectModal(c *ui.Context, pal theme.Palette) {
 	ui.Column(c).Width(420).Background(pal.Canvas).Border(1, pal.CardBorder).Radius(4).Padding(18).Gap(12).Children(func() {
 		ui.Text(c, "教师端登录与频道选择").FontSize(16).Bold()

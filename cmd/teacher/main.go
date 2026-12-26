@@ -16,6 +16,7 @@ import (
 	"nexlab/internal/store"
 	"nexlab/internal/transport"
 	"nexlab/internal/ui/demo"
+	"nexlab/internal/ui/theme"
 	"nexlab/internal/ui/teacher"
 )
 
@@ -69,6 +70,8 @@ func main() {
 	var app *teacher.App
 	var rt *Runtime
 	var winRef *mygo.Window
+	var loginWin *mygo.Window
+	loginDone := false
 	windowTitle := "矩联电子教室 MatrixClass - 教师端"
 
 	if *demoMode {
@@ -102,6 +105,17 @@ func main() {
 		}
 		log.Printf("teacher identity fingerprint=%s", identity.Fingerprint())
 		rt, err = NewRuntimeWithStore(*channel, "teacher-01", teacherLabel, *archiveDir, dbStore, true, func(chosen string) {
+			// Login succeeded in the standalone login window: close it and
+			// show the main window it was hiding.
+			if loginWin != nil {
+				loginDone = true
+				loginWin.Close()
+				loginWin = nil
+			}
+			if winRef != nil {
+				winRef.Show()
+				winRef.Focus()
+			}
 			rt.SetChannel(chosen)
 			if winRef != nil {
 				winRef.SetTitle("矩联电子教室 MatrixClass - 教师端 [" + chosen + "]")
@@ -139,11 +153,30 @@ func main() {
 			MinWidth:  960,
 			MinHeight: 600,
 			StateKey:  "nexlab-teacher-main-v3",
+			Hidden:    app.LoginRequired(),
 			Content:   ui.View(app.View),
 		})
 		winRef = win
 		app.AttachWindow(win)
 		app.InstallTray()
+		if app.LoginRequired() {
+			loginWin = mygo.NewWindow(mygo.WindowOptions{
+				Title:     "矩联电子教室 MatrixClass - 教师端 登录",
+				Width:     460,
+				Height:    400,
+				MinWidth:  420,
+				MinHeight: 360,
+				Content:   ui.View(app.ViewLogin),
+			})
+			_ = loginWin.SetIcon(theme.AppIconPNG(true))
+			loginWin.OnClosed(func() {
+				if loginDone {
+					return
+				}
+				cancel()
+				mygo.App.Quit()
+			})
+		}
 	})
 
 	mygo.App.OnWindowAllClosed(func() {

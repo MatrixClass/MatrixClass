@@ -840,13 +840,6 @@ func (a *App) View(c *ui.Context) {
 		})
 	})
 
-	channelDialog := ui.Modal(c, &a.channelModal, func() {
-		a.buildChannelSelectModal(c, pal)
-	})
-	if channelDialog.Dismissed() {
-		a.channelModal = true
-	}
-
 	a.syncRuntimeFlags()
 }
 

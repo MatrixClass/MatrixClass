@@ -261,21 +261,28 @@ func TestTeacherAppStartCloseIsIdempotentAndCancelsFileWork(t *testing.T) {
 	}
 }
 
-func TestStartupChannelModalCannotBeDismissedOutside(t *testing.T) {
+func TestStartupLoginLivesInItsOwnWindow(t *testing.T) {
 	app, _, _, _ := newTestTeacherApp()
 	app.channelModal = true
-	tester := ui.NewTester(app.View, 1280, 820)
+	if !app.LoginRequired() {
+		t.Fatal("expected the login window to be required before login")
+	}
+	// The main window content must not draw the login form any more.
+	if ui.NewTester(app.View, 1280, 820).HasText("教师端登录与频道选择") {
+		t.Fatal("main window still renders the startup login form")
+	}
+	tester := ui.NewTester(app.ViewLogin, 460, 400)
 	tester.Frame()
 	tester.ClickAt(4, 4)
 	tester.Frame()
 	if !app.channelModal || !tester.HasText("教师端登录与频道选择") {
-		t.Fatal("startup channel modal was dismissed by clicking outside")
+		t.Fatal("startup login window was dismissed by clicking outside")
 	}
 	tester.KeyDown(ui.KeyEscape)
 	tester.KeyUp(ui.KeyEscape)
 	tester.Frame()
 	if !app.channelModal {
-		t.Fatal("startup channel modal was dismissed by Escape")
+		t.Fatal("startup login window was dismissed by Escape")
 	}
 }
 
@@ -707,10 +714,10 @@ func TestTeacherSQLitePersistenceAndChannelPrompt(t *testing.T) {
 			Exam:      demo.NewExam(),
 		},
 	})
-	tester := ui.NewTester(app.View, 1280, 820)
+	tester := ui.NewTester(app.ViewLogin, 460, 400)
 	tester.Frame()
 	if !app.channelModal || !tester.HasText("教师端登录与频道选择") {
-		t.Fatalf("expected startup login & channel selection modal")
+		t.Fatalf("expected startup login & channel selection form")
 	}
 	if app.loginUserInput != "admin" || app.authPasswordHash != "" {
 		t.Fatalf("expected default admin with empty password, got user=%q hash=%q", app.loginUserInput, app.authPasswordHash)
