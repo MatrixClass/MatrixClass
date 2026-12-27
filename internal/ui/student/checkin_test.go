@@ -106,7 +106,7 @@ func TestStudentFloatingBarShowsStudentNoOrUnsigned(t *testing.T) {
 	app.setBarHovered(true)
 	tester := ui.NewTester(app.View, 740, 160)
 	tester.Frame()
-	if !tester.HasText("未签到") || tester.HasText("202601") || tester.HasText("LAB-PC01 (") {
+	if !tester.HasText("LAB-PC01 (未签到)") || tester.HasText("202601") {
 		t.Fatalf("bar before check-in = %v", tester.Texts())
 	}
 
@@ -124,7 +124,7 @@ func TestStudentFloatingBarShowsStudentNoOrUnsigned(t *testing.T) {
 
 	app.DismissClass()
 	tester.Frame()
-	if !tester.HasText("未签到") || tester.HasText("LAB-PC01 (20260102)") {
+	if !tester.HasText("LAB-PC01 (未签到)") || tester.HasText("LAB-PC01 (20260102)") {
 		t.Fatalf("bar after 下课 = %v", tester.Texts())
 	}
 }

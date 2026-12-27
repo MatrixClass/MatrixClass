@@ -114,14 +114,10 @@ func (a *App) buildFloatingBarView(c *ui.Context, pal theme.Palette) {
 					no = strings.TrimSpace(a.checkInName)
 				}
 			}
-			barTitle := a.machineName
-			if no != "" {
-				barTitle = fmt.Sprintf("%s (%s)", a.machineName, no)
-			}
-			ui.Text(c, barTitle).FontSize(12).Bold().TextColor(pal.Text).SingleLine()
 			if no == "" {
-				ui.Badge(c, "未签到")
+				no = "未签到"
 			}
+			ui.Text(c, fmt.Sprintf("%s (%s)", a.machineName, no)).FontSize(12).Bold().TextColor(pal.Text).SingleLine()
 			if a.handRaised {
 				ui.Badge(c, "已举手").Background(pal.Accent).TextColor(pal.AccentText)
 			}
