@@ -131,10 +131,6 @@ func main() {
 
 	mygo.App.SetName("矩联电子教室 MatrixClass - 学生端")
 
-	if restore := platform.PreferBasicTheme(); restore != nil {
-		defer restore()
-	}
-
 	var app *student.App
 	var cleanup func()
 

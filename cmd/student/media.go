@@ -6,6 +6,7 @@ import (
 
 	"nexlab/internal/core"
 	"nexlab/internal/media"
+	"nexlab/internal/platform"
 	"nexlab/internal/protocol"
 	"nexlab/internal/ui/student"
 )
@@ -159,6 +160,10 @@ func (rt *Runtime) stopDemoStream() {
 }
 
 func (rt *Runtime) runScreenStream(ctx context.Context, kind string, maxW, maxH, fps, quality int) {
+	// Capturing the screen: keep Windows 7 in Basic until this stream ends
+	// (monitor, remote control and screen demo all come through here).
+	releaseTheme := platform.AcquireBasicTheme()
+	defer releaseTheme()
 	codec, err := media.NewHybridVideoCodec(false)
 	if err != nil {
 		return

@@ -13,6 +13,7 @@ import (
 
 	"nexlab/internal/core"
 	"nexlab/internal/media"
+	"nexlab/internal/platform"
 	"nexlab/internal/protocol"
 )
 
@@ -98,6 +99,14 @@ func (rt *Runtime) broadcastLoop(ctx context.Context) {
 	// maintenance keep the old ~66ms cadence.
 	ticker := time.NewTicker(broadcastTick)
 	defer ticker.Stop()
+	// The teacher's screen is captured only while broadcasting: Windows 7
+	// goes to Basic for that time and back to Aero once it stops.
+	var themeRelease func()
+	defer func() {
+		if themeRelease != nil {
+			themeRelease()
+		}
+	}()
 	var lastMaint time.Time
 	var nextFrame time.Time
 
@@ -204,6 +213,9 @@ func (rt *Runtime) broadcastLoop(ctx context.Context) {
 				rt.Transport.SetMulticastChunkSize(rt.App.McastChunkSize())
 			}
 			if rt.App.Broadcasting() {
+				if themeRelease == nil {
+					themeRelease = platform.AcquireBasicTheme()
+				}
 				fps := rt.App.BroadcastFPS()
 				if fps < 1 {
 					fps = 15
@@ -215,6 +227,10 @@ func (rt *Runtime) broadcastLoop(ctx context.Context) {
 					}
 				}
 			} else {
+				if themeRelease != nil {
+					themeRelease()
+					themeRelease = nil
+				}
 				nextFrame = time.Time{}
 				broadcastActive.Store(false)
 				runner.markStopped(nil)

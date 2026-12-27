@@ -2,5 +2,5 @@
 
 package platform
 
-// PreferBasicTheme is a no-op outside Windows.
-func PreferBasicTheme() func() { return nil }
+// AcquireBasicTheme is a no-op outside Windows.
+func AcquireBasicTheme() func() { return func() {} }
