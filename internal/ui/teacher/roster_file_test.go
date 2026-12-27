@@ -13,7 +13,14 @@ import (
 func TestRosterFromFileReadsXLSXAndRefusesXLS(t *testing.T) {
 	dir := t.TempDir()
 	xlsx := filepath.Join(dir, "名单.xlsx")
-	if err := os.WriteFile(xlsx, core.RosterTemplateXLSX(), 0o644); err != nil {
+	data, err := core.WriteXLSX([][]string{
+		{"学号", "姓名", "班级"},
+		{"20260101", "张三", "计算机1班"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(xlsx, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	text, err := rosterFromFile(xlsx)

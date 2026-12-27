@@ -231,12 +231,11 @@ func RosterText(entries []RosterEntry) string {
 	return strings.TrimSpace(text.String())
 }
 
-// RosterTemplateXLSX is the Excel template teachers fill in: a header row and
-// one example row.
+// RosterTemplateXLSX is the Excel template teachers fill in: header row only,
+// no sample students — the teacher types their own roster.
 func RosterTemplateXLSX() []byte {
 	data, err := WriteXLSX([][]string{
 		{"学号", "姓名", "班级"},
-		{"20260101", "张三", "计算机1班"},
 	})
 	if err != nil {
 		return nil

@@ -216,7 +216,7 @@ func (a *App) buildSettingsClassroomPage(c *ui.Context, pal theme.Palette) {
 		}
 	})
 	ui.Text(c, "一行一条：学号,姓名,班级（学号或班级可省略），也可导入 Excel（.xlsx，三列：学号、姓名、班级）。发起点名时下发学生端，学生在名单里选自己签到。").FontSize(11).TextColor(pal.TextMuted)
-	ui.TextArea(c, &a.rosterInput).Placeholder("20260101,张三,计算机1班").Height(90).FillWidth()
+	ui.TextArea(c, &a.rosterInput).Placeholder("学号,姓名,班级（每行一名学生）").Height(90).FillWidth()
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		if ui.Button(c, "从文件导入...").Padding(4, 10).Clicked() {
 			a.openRosterFilePicker()
@@ -296,7 +296,7 @@ func rosterFromFile(path string) (string, error) {
 	}
 }
 
-// saveRosterTemplate writes the example Excel roster template the teacher fills in.
+// saveRosterTemplate writes the empty Excel roster template the teacher fills in.
 func (a *App) saveRosterTemplate() {
 	template := core.RosterTemplateXLSX()
 	go func() {

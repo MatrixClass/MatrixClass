@@ -13,15 +13,11 @@ func TestRosterTemplateRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadXLSX(template): %v", err)
 	}
-	if len(rows) != 2 || len(rows[0]) != 3 || rows[0][1] != "姓名" {
+	if len(rows) != 1 || len(rows[0]) != 3 || rows[0][1] != "姓名" {
 		t.Fatalf("template rows = %v", rows)
 	}
-	entries := RosterFromRows(rows)
-	if len(entries) != 1 || entries[0] != (RosterEntry{StudentNo: "20260101", Name: "张三", ClassName: "计算机1班"}) {
-		t.Fatalf("template roster = %+v", entries)
-	}
-	if got := RosterText(entries); got != "20260101,张三,计算机1班" {
-		t.Fatalf("RosterText = %q", got)
+	if entries := RosterFromRows(rows); len(entries) != 0 {
+		t.Fatalf("template must ship no sample students, got %+v", entries)
 	}
 }
 

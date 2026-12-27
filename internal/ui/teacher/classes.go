@@ -243,7 +243,7 @@ func (a *App) buildClassEditor(c *ui.Context, pal theme.Palette) {
 			ui.TextInput(c, &a.classNameInput).Grow(1).Placeholder("班级名称")
 		})
 		ui.Text(c, "学生名单：一行一条 学号,姓名,班级（学号或班级可省略），也可导入 Excel（.xlsx，三列：学号、姓名、班级）。").FontSize(11).TextColor(pal.TextMuted)
-		ui.TextArea(c, &a.classRosterInput).Placeholder("20260101,张三,计算机1班").Height(190).FillWidth()
+		ui.TextArea(c, &a.classRosterInput).Placeholder("学号,姓名,班级（每行一名学生）").Height(190).FillWidth()
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if ui.Button(c, "从文件导入...").Padding(4, 10).Clicked() {
 				a.openRosterFilePickerInto(&a.classRosterInput)
