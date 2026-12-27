@@ -241,7 +241,11 @@ func (a *App) SubmitCheckIn() {
 	if a.opts.Classroom != nil {
 		a.opts.Classroom.SubmitCheckIn(a.studentID, name, no)
 	}
+	a.mu.Lock()
+	// The floating bar shows the checked-in 学号; keep the identity it used.
+	a.checkInClass, a.checkInName, a.checkInNo = class, name, no
 	a.checkInSubmitted = true
+	a.mu.Unlock()
 	a.statusNote = fmt.Sprintf("签到成功: %s (%s)", name, no)
 }
 

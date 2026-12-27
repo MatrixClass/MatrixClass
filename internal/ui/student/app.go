@@ -212,9 +212,6 @@ func New(opts Options) *App {
 	if opts.StudentID == "" {
 		opts.StudentID = "stu-01"
 	}
-	if opts.StudentNo == "" {
-		opts.StudentNo = "202601"
-	}
 	if opts.MachineName == "" {
 		opts.MachineName = "LAB-PC01"
 	}

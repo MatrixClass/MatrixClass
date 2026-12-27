@@ -93,6 +93,42 @@ func TestStudentDismissClassClearsCheckInState(t *testing.T) {
 	}
 }
 
+func TestStudentFloatingBarShowsStudentNoOrUnsigned(t *testing.T) {
+	tr := demo.NewTransport("301机房", 1)
+	app := New(Options{
+		StudentID: "stu-01", MachineName: "LAB-PC01", Channel: "301机房",
+		Services: Services{
+			Transport: tr, Media: demo.NewMedia(), Control: demo.NewControl(),
+			Classroom: demo.NewClassroom(), Files: demo.NewFileTransfer(), Exam: demo.NewExam(),
+		},
+	})
+	defer app.Close()
+	app.setBarHovered(true)
+	tester := ui.NewTester(app.View, 740, 160)
+	tester.Frame()
+	if !tester.HasText("未签到") || tester.HasText("202601") || tester.HasText("LAB-PC01 (") {
+		t.Fatalf("bar before check-in = %v", tester.Texts())
+	}
+
+	app.SetCheckInRoster([]core.RosterEntry{{StudentNo: "20260102", Name: "李四", ClassName: "计算机1班"}})
+	app.OpenMode(ModeCheckIn)
+	app.mu.Lock()
+	app.checkInPick = 0
+	app.mu.Unlock()
+	app.SubmitCheckIn()
+	app.OpenMode(ModeBar)
+	tester.Frame()
+	if !tester.HasText("LAB-PC01 (20260102)") || tester.HasText("未签到") {
+		t.Fatalf("bar after check-in = %v", tester.Texts())
+	}
+
+	app.DismissClass()
+	tester.Frame()
+	if !tester.HasText("未签到") || tester.HasText("LAB-PC01 (20260102)") {
+		t.Fatalf("bar after 下课 = %v", tester.Texts())
+	}
+}
+
 func TestStudentDeviceNameSettingOverridesHostname(t *testing.T) {
 	dir := t.TempDir()
 	opts := Options{

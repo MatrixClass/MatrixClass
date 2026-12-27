@@ -106,11 +106,22 @@ func (a *App) buildFloatingBarView(c *ui.Context, pal theme.Palette) {
 		// Top draggable floating bar
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).DragWindow().Children(func() {
 			ui.Badge(c, a.channel).Background(pal.Selection).TextColor(pal.Text)
+			// 学号: the checked-in one wins, else the -no launch flag.
+			no := strings.TrimSpace(a.studentNo)
+			if a.checkInSubmitted {
+				no = strings.TrimSpace(a.checkInNo)
+				if no == "" {
+					no = strings.TrimSpace(a.checkInName)
+				}
+			}
 			barTitle := a.machineName
-			if strings.TrimSpace(a.studentNo) != "" {
-				barTitle = fmt.Sprintf("%s (%s)", a.machineName, a.studentNo)
+			if no != "" {
+				barTitle = fmt.Sprintf("%s (%s)", a.machineName, no)
 			}
 			ui.Text(c, barTitle).FontSize(12).Bold().TextColor(pal.Text).SingleLine()
+			if no == "" {
+				ui.Badge(c, "未签到")
+			}
 			if a.handRaised {
 				ui.Badge(c, "已举手").Background(pal.Accent).TextColor(pal.AccentText)
 			}
