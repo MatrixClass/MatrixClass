@@ -325,6 +325,42 @@ func TestClassManagerActivatesOneRosterAtATime(t *testing.T) {
 	}
 }
 
+func TestClassManagerButtonKeepsTheRosterTypedInSettings(t *testing.T) {
+	app, _, _ := newCheckInApp(t)
+	db, err := store.Open(filepath.Join(t.TempDir(), "teacher.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer db.Close()
+	app.store = db
+
+	app.openSettings()
+	tester := ui.NewTester(app.View, 1400, 900)
+	tester.Frame()
+	app.rosterInput = "20260101,张三,计算机1班\n20260102,李四,计算机1班"
+	if err := tester.Click("管理班级..."); err != nil {
+		t.Fatalf("click 管理班级...: %v", err)
+	}
+	tester.Frame()
+	if app.settingsOpen || !app.classOpen {
+		t.Fatalf("settingsOpen=%v classOpen=%v, want the class manager open and settings saved and closed", app.settingsOpen, app.classOpen)
+	}
+	cfg, ok, err := db.LoadSettings()
+	if err != nil || !ok {
+		t.Fatalf("LoadSettings: %v ok=%v", err, ok)
+	}
+	var saved core.ClassBook
+	if err := json.Unmarshal([]byte(cfg.Classes), &saved); err != nil {
+		t.Fatalf("decode saved classes %q: %v", cfg.Classes, err)
+	}
+	if len(saved.Classes) != 1 || len(core.ParseRoster(saved.Classes[0].Roster)) != 2 {
+		t.Fatalf("roster typed in settings was not saved before the class manager opened: %+v", saved)
+	}
+	if n := len(core.ParseRoster(cfg.Roster)); n != 2 {
+		t.Fatalf("settings roster column has %d entries, want 2", n)
+	}
+}
+
 func TestClassDeleteNeedsAConfirmationClick(t *testing.T) {
 	app, _, _ := newCheckInApp(t)
 	app.rosterInput = "20260101,张三,计算机1班"

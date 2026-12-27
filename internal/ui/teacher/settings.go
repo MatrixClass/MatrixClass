@@ -207,8 +207,12 @@ func (a *App) buildSettingsClassroomPage(c *ui.Context, pal theme.Palette) {
 		ui.Text(c, "班级名单（当前激活班级："+a.classBook.Active+"）").FontSize(12).Bold()
 		ui.Spacer(c)
 		if ui.Button(c, "管理班级...").Padding(4, 10).Clicked() {
-			a.settingsOpen = false
-			a.openClassManager()
+			// 先保存再切换：班级管理编辑的是同一份名单，直接关掉设置会把
+			// 刚在文本框里改的名单留在内存里丢掉。
+			a.applySettings()
+			if !a.settingsOpen {
+				a.openClassManager()
+			}
 		}
 	})
 	ui.Text(c, "一行一条：学号,姓名,班级（学号或班级可省略），也可导入 Excel（.xlsx，三列：学号、姓名、班级）。发起点名时下发学生端，学生在名单里选自己签到。").FontSize(11).TextColor(pal.TextMuted)
