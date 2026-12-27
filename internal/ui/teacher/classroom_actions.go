@@ -289,17 +289,22 @@ func (a *App) StartCheckIn() {
 	if a.opts.Classroom != nil {
 		a.opts.Classroom.StartCheckIn()
 	}
-	a.checkInActive = true
+	a.checkInActive.Store(true)
 	a.mainTab = TabCheckIn
 	a.statusNote = "已发起课堂点名签到，等待学生提交"
-	a.sendControlEnvelope(protocol.MsgCheckInStart, map[string]any{"channel": a.channel, "roster": a.rosterEntries()}, nil)
+	a.sendControlEnvelope(protocol.MsgCheckInStart, map[string]any{"channel": a.channel, "roster": a.RosterEntries()}, nil)
 }
 
-// rosterEntries is the class roster parsed from the settings text; it rides on
+// RosterEntries is the class roster parsed from the settings text; it rides on
 // every check-in start so the student can pick themselves from the list.
-func (a *App) rosterEntries() []core.RosterEntry {
+func (a *App) RosterEntries() []core.RosterEntry {
 	return core.ParseRoster(a.rosterInput)
 }
+
+// CheckInActive reports whether a check-in round is running. The register
+// handler reads it from a transport goroutine to re-push the roster to a
+// client that reconnects mid-round.
+func (a *App) CheckInActive() bool { return a.checkInActive.Load() }
 
 func (a *App) ApproveHandRaise(studentID string) {
 	if a.opts.Classroom != nil {
@@ -650,7 +655,7 @@ func (a *App) checkInSummary() checkInSummary {
 // EndCheckIn stops the check-in round on the teacher side. Students keep the
 // names they have already submitted; no protocol message is required.
 func (a *App) EndCheckIn() {
-	a.checkInActive = false
+	a.checkInActive.Store(false)
 	sum := a.checkInSummary()
 	a.statusNote = fmt.Sprintf("点名已结束：已签到 %d / 应到 %d 人", sum.Checked, sum.Expected)
 	a.Invalidate()
@@ -659,7 +664,7 @@ func (a *App) EndCheckIn() {
 // DismissClass ends the lesson: every student's checked-in identity is wiped
 // and persisted so the next class starts anonymous.
 func (a *App) DismissClass() {
-	a.checkInActive = false
+	a.checkInActive.Store(false)
 	if a.opts.Classroom != nil {
 		for _, st := range a.opts.Classroom.ListStudents() {
 			if st.Name == "" && st.StudentNo == "" && st.ClassName == "" && !st.CheckedIn {
@@ -681,7 +686,7 @@ func (a *App) DismissClass() {
 // have not confirmed yet. Offline machines are skipped (they cannot answer),
 // and a single message covers all of them so a 60-seat room is not flooded.
 func (a *App) RemindUncheckedStudents() {
-	if !a.checkInActive {
+	if !a.checkInActive.Load() {
 		a.statusNote = "点名还没开始，先点「点名签到」发起一轮"
 		a.Invalidate()
 		return
@@ -696,7 +701,7 @@ func (a *App) RemindUncheckedStudents() {
 	for _, st := range sum.Pending {
 		ids = append(ids, st.ID)
 	}
-	a.sendControlEnvelope(protocol.MsgCheckInStart, map[string]any{"channel": a.channel, "roster": a.rosterEntries()}, ids)
+	a.sendControlEnvelope(protocol.MsgCheckInStart, map[string]any{"channel": a.channel, "roster": a.RosterEntries()}, ids)
 	a.statusNote = fmt.Sprintf("已向 %d 台未签到学生重新推送点名窗口", len(ids))
 	a.Invalidate()
 }

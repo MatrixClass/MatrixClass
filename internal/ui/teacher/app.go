@@ -271,7 +271,7 @@ type App struct {
 	networkIgnoreVirtual     bool
 	networkIgnoreVPN         bool
 	policyModal              bool
-	checkInActive            bool
+	checkInActive            atomic.Bool
 	pickerOpen               bool
 	pickerScopeIdx           int
 	pickerNotify             bool

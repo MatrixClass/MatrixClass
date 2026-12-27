@@ -64,7 +64,7 @@ func TestDismissClassClearsCheckedInIdentity(t *testing.T) {
 
 	app.DismissClass()
 
-	if app.checkInActive {
+	if app.checkInActive.Load() {
 		t.Fatal("dismiss must end the check-in round")
 	}
 	for _, st := range room.ListStudents() {

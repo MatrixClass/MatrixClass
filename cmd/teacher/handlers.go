@@ -100,6 +100,7 @@ func (rt *Runtime) wireHandlers() {
 				if rt.Store != nil {
 					_ = rt.Store.UpsertStudent(st)
 				}
+				rt.resyncCheckInState(sess, st)
 				if request, rule := rt.App.PolicyForRegistration(st.ID); request != "" {
 					if syncEnv, err := protocol.NewEnvelope(protocol.MsgPolicySync, rt.teacherID, rule); err == nil {
 						syncEnv.RequestID, syncEnv.Channel, syncEnv.Timestamp = request, rt.channel, time.Now().UnixMilli()
@@ -463,4 +464,28 @@ func (rt *Runtime) markOfflineStudents(studentIDs []string) {
 	if len(studentIDs) > 0 && rt.App != nil {
 		rt.App.Invalidate()
 	}
+}
+
+// resyncCheckInState restores what a restarted or reconnecting client lost: a
+// student who already checked in gets their identity back, one still waiting in
+// an active round gets the check-in window and roster again.
+func (rt *Runtime) resyncCheckInState(sess core.Session, st core.StudentInfo) {
+	checkedIn := st.CheckedIn && (st.Name != "" || st.StudentNo != "")
+	if !checkedIn && !rt.App.CheckInActive() {
+		return
+	}
+	payload := map[string]any{"channel": rt.channel, "roster": rt.App.RosterEntries()}
+	if checkedIn {
+		payload["checked_in"] = true
+		payload["name"] = st.Name
+		payload["student_no"] = st.StudentNo
+		payload["class_name"] = st.ClassName
+	}
+	env, err := protocol.NewEnvelope(protocol.MsgCheckInStart, rt.teacherID, payload)
+	if err != nil {
+		return
+	}
+	env.Channel = rt.channel
+	env.Timestamp = time.Now().UnixMilli()
+	_ = sess.SendEnvelope(env)
 }

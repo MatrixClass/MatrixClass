@@ -39,6 +39,17 @@ func (a *App) SetCheckInRoster(entries []core.RosterEntry) {
 	a.mu.Unlock()
 }
 
+// RestoreCheckIn puts back the identity a restarted client lost: the teacher
+// re-sends it on registration when this machine is already checked in.
+func (a *App) RestoreCheckIn(class, name, no string) {
+	a.mu.Lock()
+	a.checkInClass, a.checkInName, a.checkInNo = class, name, no
+	a.checkInSubmitted = true
+	a.mu.Unlock()
+	a.statusNote = fmt.Sprintf("签到成功: %s (%s)", name, no)
+	a.Invalidate()
+}
+
 // rosterLabel is one roster row as the student reads it: 学号 姓名 班级.
 func rosterLabel(e core.RosterEntry) string {
 	parts := make([]string, 0, 3)

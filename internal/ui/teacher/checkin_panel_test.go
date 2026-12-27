@@ -36,7 +36,7 @@ func TestCheckInCardShowsPendingMachinesAndRemindsThem(t *testing.T) {
 		t.Fatalf("click 点名签到: %v", err)
 	}
 	tester.Frame()
-	if !app.checkInActive {
+	if !app.checkInActive.Load() {
 		t.Fatal("check-in did not become active")
 	}
 
@@ -118,14 +118,14 @@ func TestCheckInPageShowsRosterAndOpensClassManager(t *testing.T) {
 	if tester.HasText("20260101  张三  计算机1班") {
 		t.Fatalf("check-in page must not list the roster: %v", tester.Texts())
 	}
-	if app.checkInActive {
+	if app.checkInActive.Load() {
 		t.Fatal("opening the page must not start a round")
 	}
 	if err := tester.Click("发起点名"); err != nil {
 		t.Fatalf("click 发起点名: %v", err)
 	}
 	tester.Frame()
-	if !app.checkInActive {
+	if !app.checkInActive.Load() {
 		t.Fatal("发起点名 did not start the round")
 	}
 	if !tester.HasText("点名中") || !tester.HasText("提醒未签到 (7)") {
@@ -160,11 +160,11 @@ func TestEndCheckInFreezesTheRound(t *testing.T) {
 	app, _, _ := newCheckInApp(t)
 	app.StartCheckIn()
 	app.EndCheckIn()
-	if app.checkInActive {
+	if app.checkInActive.Load() {
 		t.Fatal("check-in is still active after 结束点名")
 	}
 	app.RemindUncheckedStudents()
-	if app.checkInActive {
+	if app.checkInActive.Load() {
 		t.Fatal("reminding after the round ended restarted it")
 	}
 }

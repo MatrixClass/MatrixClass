@@ -79,7 +79,7 @@ func (a *App) buildToolbar(c *ui.Context, pal theme.Palette) {
 				a.statusNote = "随堂测验与统计面板已打开"
 			})
 			a.toolbarButton(c, pal, "点名签到", theme.IconCheckIn, a.mainTab == TabCheckIn, func() {
-				if !a.checkInActive {
+				if !a.checkInActive.Load() {
 					a.StartCheckIn() // switches to the 点名签到 page
 					return
 				}
@@ -508,13 +508,13 @@ func (a *App) buildSideChatQueue(c *ui.Context, pal theme.Palette, students []co
 // device cards as 设备视图 so who checked in is visible at a glance.
 func (a *App) buildCheckInTab(c *ui.Context, pal theme.Palette, students []core.StudentInfo) {
 	sum := a.checkInSummary()
-	entries := a.rosterEntries()
+	entries := a.RosterEntries()
 	ui.Column(c).Grow(1).FillWidth().Children(func() {
 		ui.Column(c).Padding(12).Gap(8).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Image(c, theme.IconCheckIn).Size(18, 18)
 				ui.Text(c, "点名签到").FontSize(15).Bold().SingleLine()
-				if a.checkInActive {
+				if a.checkInActive.Load() {
 					ui.Badge(c, "点名中").Background(pal.Selection).TextColor(pal.Accent)
 				} else {
 					ui.Badge(c, "未开始")
@@ -529,7 +529,7 @@ func (a *App) buildCheckInTab(c *ui.Context, pal theme.Palette, students []core.
 					ui.Text(c, fmt.Sprintf("离线 %d 台不计入应到", len(sum.Offline))).FontSize(11).TextColor(pal.TextMuted).SingleLine()
 				}
 				ui.Spacer(c)
-				if a.checkInActive {
+				if a.checkInActive.Load() {
 					label := "提醒未签到"
 					if len(sum.Pending) > 0 {
 						label = fmt.Sprintf("提醒未签到 (%d)", len(sum.Pending))

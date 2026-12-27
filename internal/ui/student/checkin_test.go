@@ -133,6 +133,39 @@ func TestStudentFloatingBarShowsStudentNoOrUnsigned(t *testing.T) {
 	}
 }
 
+// A client restarted mid-lesson gets its checked-in identity back from the
+// teacher's registration resync instead of showing 未签到 again.
+func TestStudentRestoreCheckInShowsStudentNo(t *testing.T) {
+	tr := demo.NewTransport("301机房", 1)
+	app := New(Options{
+		StudentID: "stu-01", MachineName: "LAB-PC01", Channel: "301机房",
+		Services: Services{
+			Transport: tr, Media: demo.NewMedia(), Control: demo.NewControl(),
+			Classroom: demo.NewClassroom(), Files: demo.NewFileTransfer(), Exam: demo.NewExam(),
+		},
+	})
+	defer app.Close()
+	app.setBarHovered(true)
+	tester := ui.NewTester(app.View, 740, 160)
+	tester.Frame()
+	if !tester.HasText("LAB-PC01 (未签到)") {
+		t.Fatalf("fresh client bar = %v", tester.Texts())
+	}
+
+	app.SetCheckInRoster([]core.RosterEntry{{StudentNo: "20260102", Name: "李四", ClassName: "计算机1班"}})
+	app.RestoreCheckIn("计算机1班", "李四", "20260102")
+	tester.Frame()
+	if !tester.HasText("LAB-PC01 (20260102)") || tester.HasText("未签到") {
+		t.Fatalf("bar after restore = %v", tester.Texts())
+	}
+	if app.mode == ModeCheckIn {
+		t.Fatal("restoring a checked-in identity must not reopen the check-in form")
+	}
+	if note := app.statusNote; !strings.Contains(note, "签到成功: 李四 (20260102)") {
+		t.Fatalf("status note after restore = %q", note)
+	}
+}
+
 func TestStudentDeviceNameSettingOverridesHostname(t *testing.T) {
 	dir := t.TempDir()
 	opts := Options{

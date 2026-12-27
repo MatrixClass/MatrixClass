@@ -346,10 +346,20 @@ func (rt *Runtime) wireHandlers() {
 			}
 		case protocol.MsgCheckInStart:
 			var req struct {
-				Roster []core.RosterEntry `json:"roster"`
+				Roster    []core.RosterEntry `json:"roster"`
+				CheckedIn bool               `json:"checked_in"`
+				Name      string             `json:"name"`
+				StudentNo string             `json:"student_no"`
+				ClassName string             `json:"class_name"`
 			}
 			if err := json.Unmarshal(env.Payload, &req); err == nil {
 				rt.App.SetCheckInRoster(req.Roster)
+				// The teacher re-sends the checked-in identity to a client that
+				// restarted; there is nothing left to fill in.
+				if req.CheckedIn {
+					rt.App.RestoreCheckIn(req.ClassName, req.Name, req.StudentNo)
+					break
+				}
 			}
 			rt.App.OpenMode(student.ModeCheckIn)
 		case protocol.MsgClassDismiss:

@@ -895,3 +895,121 @@ func TestStoppedBroadcastSendsNoHealthOnNextRegistration(t *testing.T) {
 		t.Fatalf("stopped broadcast pushed %d stale health statuses to a new registration", after-before)
 	}
 }
+
+// A student client restarted mid-lesson reconnects with no memory of the
+// check-in round: registration must restore its identity (or reopen the roster
+// window while the round is running).
+func TestCheckInStateResyncedOnRegistration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	address := freeUDPAddr(t)
+	db, err := store.Open(filepath.Join(t.TempDir(), "teacher.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.SaveSettings(store.TeacherSettings{Roster: "20260101,张三,计算机1班\n20260102,李四"}); err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewRuntimeWithStore("1", "checkin-test", "teacher", t.TempDir(), db, false, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	if err := server.Start(ctx, address, "teacher"); err != nil {
+		t.Fatal(err)
+	}
+	client := transport.NewManager(transport.WithTeacherAddr(address), transport.WithDiscoveryConfig(transport.DiscoveryConfig{Port: 0}))
+	defer client.Close()
+	starts := make(chan map[string]json.RawMessage, 16)
+	client.OnEnvelope(func(_ core.Session, env protocol.Envelope) {
+		if env.Type != protocol.MsgCheckInStart {
+			return
+		}
+		var payload map[string]json.RawMessage
+		_ = json.Unmarshal(env.Payload, &payload)
+		select {
+		case starts <- payload:
+		default:
+		}
+	})
+	if err := client.StartStudent(ctx, "1"); err != nil {
+		t.Fatal(err)
+	}
+	register := func() {
+		env, err := protocol.NewEnvelope(protocol.MsgStudentRegister, "checkin-student", core.StudentInfo{ID: "checkin-student", Channel: "1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := client.SendTo("", env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nextStart := func() map[string]json.RawMessage {
+		select {
+		case payload := <-starts:
+			return payload
+		case <-time.After(2 * time.Second):
+			t.Fatal("no check-in start received")
+			return nil
+		}
+	}
+	expectQuiet := func(what string) {
+		select {
+		case payload := <-starts:
+			t.Fatalf("%s: unexpected check-in start %v", what, payload)
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	register()
+	waitForTeacherCondition(t, 2*time.Second, func() bool {
+		_, ok := server.Classroom.GetStudent("checkin-student")
+		return ok
+	})
+	expectQuiet("no round running")
+
+	server.App.StartCheckIn()
+	nextStart() // the round's own broadcast
+	register()
+	unchecked := nextStart()
+	if _, ok := unchecked["checked_in"]; ok {
+		t.Fatalf("unchecked resync carried an identity: %v", unchecked)
+	}
+	var roster []core.RosterEntry
+	if err := json.Unmarshal(unchecked["roster"], &roster); err != nil || len(roster) != 2 || roster[1].Name != "李四" {
+		t.Fatalf("resync roster = %v (err %v)", roster, err)
+	}
+
+	submit, err := protocol.NewEnvelope(protocol.MsgCheckInSubmit, "checkin-student", map[string]string{
+		"student_id": "checkin-student", "class_name": "计算机1班", "name": "李四", "student_no": "20260102",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SendTo("", submit); err != nil {
+		t.Fatal(err)
+	}
+	waitForTeacherCondition(t, 2*time.Second, func() bool {
+		st, ok := server.Classroom.GetStudent("checkin-student")
+		return ok && st.CheckedIn
+	})
+	register()
+	restored := nextStart()
+	var name, no, class string
+	_ = json.Unmarshal(restored["name"], &name)
+	_ = json.Unmarshal(restored["student_no"], &no)
+	_ = json.Unmarshal(restored["class_name"], &class)
+	if string(restored["checked_in"]) != "true" || name != "李四" || no != "20260102" || class != "计算机1班" {
+		t.Fatalf("restored identity = %s/%s/%s checked_in=%s", class, name, no, restored["checked_in"])
+	}
+
+	server.App.EndCheckIn()
+	register()
+	if afterRound := nextStart(); string(afterRound["checked_in"]) != "true" {
+		t.Fatalf("identity lost after the round ended: %v", afterRound)
+	}
+
+	server.App.DismissClass()
+	register()
+	expectQuiet("after 下课")
+}
