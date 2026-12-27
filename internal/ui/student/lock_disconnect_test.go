@@ -49,6 +49,9 @@ func TestApplyControllerLockShowsDisconnectHintWithoutCallingControl(t *testing.
 	if !tester.HasText("与教师机的连接已断开，恢复连接或教师解锁后自动恢复") {
 		t.Fatal("missing disconnect lock hint")
 	}
+	if tester.HasText("举手") {
+		t.Fatal("disconnect lock must not offer 举手")
+	}
 	// The controller already changed state; the UI must not call back into it.
 	if ctrl.Locked {
 		t.Fatal("ApplyControllerLock must not call SetScreenLock on the control engine")

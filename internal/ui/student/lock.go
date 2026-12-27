@@ -64,15 +64,18 @@ func (a *App) buildLockView(c *ui.Context, pal theme.Palette) {
 			}
 		})
 		ui.Row(c).FillWidth().Padding(0, 24, 24, 24).AlignItems(ui.Center).Gap(10).Children(func() {
-			label := "举手"
-			if a.handRaised {
-				label = "取消举手"
-			}
-			if ui.Button(c, label).Padding(8, 18).Clicked() {
-				a.ToggleHandRaise()
-			}
-			if a.handRaised {
-				ui.Text(c, "已举手，等待教师处理").FontSize(12).TextColor(ui.Hex("#8E8E8E"))
+			// 举手 is pointless while the connection is down: nothing reaches the teacher.
+			if !a.disconnectLocked {
+				label := "举手"
+				if a.handRaised {
+					label = "取消举手"
+				}
+				if ui.Button(c, label).Padding(8, 18).Clicked() {
+					a.ToggleHandRaise()
+				}
+				if a.handRaised {
+					ui.Text(c, "已举手，等待教师处理").FontSize(12).TextColor(ui.Hex("#8E8E8E"))
+				}
 			}
 			ui.Spacer(c)
 			if fallback {
