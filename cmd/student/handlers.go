@@ -130,12 +130,13 @@ func (rt *Runtime) syncGuardConfig(rule core.PolicyRule) {
 func (rt *Runtime) sendRegistration(sess core.Session, mac string) {
 	channel := rt.App.Channel()
 	env, err := protocol.NewEnvelope(protocol.MsgStudentRegister, rt.studentID, core.StudentInfo{
-		ID:          rt.studentID,
-		StudentNo:   rt.studentNo,
-		MachineName: rt.App.MachineName(),
-		MAC:         mac,
-		Channel:     channel,
-		Status:      core.StatusOnline,
+		ID:            rt.studentID,
+		StudentNo:     rt.studentNo,
+		MachineName:   rt.App.MachineName(),
+		MAC:           mac,
+		Channel:       channel,
+		Status:        core.StatusOnline,
+		LinkSpeedMbps: linkSpeedMbps(rt.Transport.NetworkStatus().LocalAddress, sess.RemoteAddr()),
 	})
 	if err == nil {
 		env.Channel = channel

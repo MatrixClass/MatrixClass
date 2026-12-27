@@ -278,8 +278,21 @@ func (a *App) buildSeatCard(c *ui.Context, pal theme.Palette, st core.StudentInf
 			}
 		})
 
-		ui.Text(c, fmt.Sprintf("%s · %dms", st.IP, st.RTTMs)).FontSize(10).TextColor(pal.TextMuted).SingleLine()
+		netLine := fmt.Sprintf("%s · %dms", st.IP, st.RTTMs)
+		if st.LinkSpeedMbps > 0 {
+			netLine += " · " + linkSpeedLabel(st.LinkSpeedMbps)
+		}
+		ui.Text(c, netLine).FontSize(10).TextColor(pal.TextMuted).SingleLine()
 	})
+}
+
+// linkSpeedLabel renders the NIC link speed the way Windows' adapter dialog
+// does: 1000Mbps is shown as 1Gbps.
+func linkSpeedLabel(mbps int) string {
+	if mbps >= 1000 && mbps%1000 == 0 {
+		return fmt.Sprintf("%dGbps", mbps/1000)
+	}
+	return fmt.Sprintf("%dMbps", mbps)
 }
 
 func (a *App) buildMonitorWallTab(c *ui.Context, pal theme.Palette, students []core.StudentInfo) {

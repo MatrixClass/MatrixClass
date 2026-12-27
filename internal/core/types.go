@@ -45,6 +45,8 @@ type StudentInfo struct {
 	LastSeen    time.Time     `json:"last_seen"`
 	RTTMs       int           `json:"rtt_ms"`
 	LossRate    float64       `json:"loss_rate"`
+	// LinkSpeedMbps is the negotiated speed of the student's classroom NIC.
+	LinkSpeedMbps int `json:"link_speed_mbps,omitempty"`
 }
 
 type GroupInfo struct {
