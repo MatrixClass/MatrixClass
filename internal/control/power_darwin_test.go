@@ -21,10 +21,10 @@ func TestDarwinPowerExecutorUsesPublicCommands(t *testing.T) {
 			return nil
 		},
 	}
-	if err := executor.Shutdown(30, "classroom"); err != nil {
+	if err := executor.Shutdown(30, "classroom", false); err != nil {
 		t.Fatalf("Shutdown failed: %v", err)
 	}
-	if err := executor.Reboot(0, ""); err != nil {
+	if err := executor.Reboot(0, "", false); err != nil {
 		t.Fatalf("Reboot failed: %v", err)
 	}
 	if err := executor.Logoff(); err != nil {

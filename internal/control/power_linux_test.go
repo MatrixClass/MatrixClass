@@ -52,7 +52,7 @@ func noCommand(context.Context, string, ...string) error {
 func TestLinuxPowerUsesLogin1WhenAllowed(t *testing.T) {
 	bus := &fakeLinuxBus{replies: map[string][]any{"org.freedesktop.login1.Manager.CanPowerOff": {"yes"}}}
 	executor := &linuxPowerExecutor{command: noCommand, bus: bus}
-	if err := executor.Shutdown(0, "lesson ended"); err != nil {
+	if err := executor.Shutdown(0, "lesson ended", false); err != nil {
 		t.Fatal(err)
 	}
 	if !bus.called("org.freedesktop.login1.Manager.PowerOff /org/freedesktop/login1 [false]") {
@@ -63,7 +63,7 @@ func TestLinuxPowerUsesLogin1WhenAllowed(t *testing.T) {
 func TestLinuxPowerDelayedRebootSchedules(t *testing.T) {
 	bus := &fakeLinuxBus{replies: map[string][]any{"org.freedesktop.login1.Manager.CanReboot": {"yes"}}}
 	executor := &linuxPowerExecutor{command: noCommand, bus: bus}
-	if err := executor.Reboot(60, ""); err != nil {
+	if err := executor.Reboot(60, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if !bus.called("org.freedesktop.login1.Manager.ScheduleShutdown /org/freedesktop/login1 [reboot ") {
@@ -74,7 +74,7 @@ func TestLinuxPowerDelayedRebootSchedules(t *testing.T) {
 func TestLinuxPowerPolkitChallengeIsClearError(t *testing.T) {
 	bus := &fakeLinuxBus{replies: map[string][]any{"org.freedesktop.login1.Manager.CanPowerOff": {"challenge"}}}
 	executor := &linuxPowerExecutor{command: noCommand, bus: bus}
-	if err := executor.Shutdown(0, ""); !errors.Is(err, ErrLinuxPowerNotAuthorized) {
+	if err := executor.Shutdown(0, "", false); !errors.Is(err, ErrLinuxPowerNotAuthorized) {
 		t.Fatalf("err = %v, want ErrLinuxPowerNotAuthorized", err)
 	}
 	if bus.called("org.freedesktop.login1.Manager.PowerOff") {
@@ -100,7 +100,7 @@ func TestLinuxPowerAccessDeniedFromLogin1(t *testing.T) {
 		errs:    map[string]error{"org.freedesktop.login1.Manager.Reboot": dbus.Error{Name: "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired"}},
 	}
 	executor := &linuxPowerExecutor{command: noCommand, bus: bus}
-	if err := executor.Reboot(0, ""); !errors.Is(err, ErrLinuxPowerNotAuthorized) {
+	if err := executor.Reboot(0, "", false); !errors.Is(err, ErrLinuxPowerNotAuthorized) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -120,7 +120,7 @@ func TestLinuxPowerFallsBackToCommandsWithoutLogin1(t *testing.T) {
 		got = name + " " + strings.Join(args, " ")
 		return nil
 	}}
-	if err := executor.Shutdown(0, "bye"); err != nil {
+	if err := executor.Shutdown(0, "bye", false); err != nil {
 		t.Fatal(err)
 	}
 	// Regression: "systemctl shutdown" is not a systemctl verb.
@@ -180,7 +180,7 @@ func TestLinuxPowerExecutorReportsUnavailableCommand(t *testing.T) {
 	defer func() { linuxPowerLookPath = original }()
 	linuxPowerLookPath = func(string) (string, error) { return "", errors.New("not found") }
 	executor := &linuxPowerExecutor{command: func(context.Context, string, ...string) error { return nil }}
-	if err := executor.Shutdown(0, ""); !errors.Is(err, ErrPowerUnsupportedPlatform) {
+	if err := executor.Shutdown(0, "", false); !errors.Is(err, ErrPowerUnsupportedPlatform) {
 		t.Fatalf("Shutdown error = %v, want ErrPowerUnsupportedPlatform", err)
 	}
 }
