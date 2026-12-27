@@ -589,8 +589,8 @@ func (a *App) buildCheckInTab(c *ui.Context, pal theme.Palette, students []core.
 					a.buildSeatCard(c, pal, st, students)
 				}
 			})
+			a.drawMarqueeOverlay(c, pal, scroll.Bounds())
 		})
-		a.drawMarqueeOverlay(c, pal, scroll.Bounds())
 	})
 	a.suppressClear = false
 }

@@ -844,6 +844,26 @@ func TestMarqueeDragMultiSelect(t *testing.T) {
 	if got := len(app.targetStudentIDs()); got < 2 {
 		t.Fatalf("expected >= 2 selected students after marquee drag in Monitor Wall, got %d", got)
 	}
+
+	// Check-in page: the same marquee, drawn inside its scroll container so the
+	// box sits under the pointer.
+	app.clearSelection()
+	app.SetMainTab(TabCheckIn)
+	tester.Frame()
+	tester.Frame() // populate Bounds()
+	tester.Press(400, 400)
+	tester.Move(430, 400)
+	tester.Frame()
+	tester.Move(620, 490)
+	tester.Frame()
+	if r, g, b, _ := tester.Image().At(410, 400).RGBA(); r>>8 > 120 || g>>8 > 120 || b>>8 > 120 {
+		t.Fatalf("marquee box not drawn at the pointer on 点名签到: pixel(410,400) = %d,%d,%d", r>>8, g>>8, b>>8)
+	}
+	tester.Release(620, 490)
+	tester.Frame()
+	if got := len(app.targetStudentIDs()); got == 0 {
+		t.Fatal("marquee drag on 点名签到 selected nothing")
+	}
 }
 
 func TestUpdateMonitorFrameResizeAndConcurrency(t *testing.T) {
