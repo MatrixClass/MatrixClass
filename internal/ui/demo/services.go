@@ -149,7 +149,8 @@ type Control struct {
 	LockMessage string
 	Policy      core.PolicyRule
 	Inputs      []core.RemoteInputEvent
-	PowerCalls  []core.PowerAction
+	PowerCalls    []core.PowerAction
+	PowerCommands []core.PowerCommand
 }
 
 func NewControl() *Control { return &Control{} }
@@ -176,10 +177,11 @@ func (c *Control) ApplyPolicy(rule core.PolicyRule) error {
 	return nil
 }
 
-func (c *Control) ExecutePower(action core.PowerAction, _ string) error {
+func (c *Control) ExecutePower(cmd core.PowerCommand) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.PowerCalls = append(c.PowerCalls, action)
+	c.PowerCalls = append(c.PowerCalls, cmd.Action)
+	c.PowerCommands = append(c.PowerCommands, cmd)
 	return nil
 }
 

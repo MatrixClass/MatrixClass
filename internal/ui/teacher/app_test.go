@@ -1066,7 +1066,7 @@ func TestTheatrePlaybackRequiresVideo(t *testing.T) {
 
 type failedWakeControl struct{ *demo.Control }
 
-func (failedWakeControl) ExecutePower(core.PowerAction, string) error { return os.ErrPermission }
+func (failedWakeControl) ExecutePower(core.PowerCommand) error { return os.ErrPermission }
 
 func TestWakeOfflineDeviceReportsFailure(t *testing.T) {
 	app, tr, _, ctrl := newTestTeacherApp()

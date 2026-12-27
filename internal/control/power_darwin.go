@@ -39,11 +39,11 @@ func newPlatformPowerExecutor() PowerExecutor {
 	return &darwinPowerExecutor{command: runDarwinCommand, start: startDarwinCommand, euid: os.Geteuid}
 }
 
-func (e *darwinPowerExecutor) Shutdown(timeoutSec uint32, reason string) error {
+func (e *darwinPowerExecutor) Shutdown(timeoutSec uint32, reason string, _ bool) error {
 	return e.power("-h", darwinEventShutDown, timeoutSec, reason)
 }
 
-func (e *darwinPowerExecutor) Reboot(timeoutSec uint32, reason string) error {
+func (e *darwinPowerExecutor) Reboot(timeoutSec uint32, reason string, _ bool) error {
 	return e.power("-r", darwinEventRestart, timeoutSec, reason)
 }
 

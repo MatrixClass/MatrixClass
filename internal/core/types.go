@@ -228,6 +228,17 @@ const (
 	PowerWake     PowerAction = "wake"
 )
 
+// PowerCommand is one remote power request. Message and Seconds are the
+// "shut down in N seconds" notice shown on the student machine; Force skips
+// the notice and kills apps without asking.
+type PowerCommand struct {
+	Action  PowerAction `json:"action"`
+	MAC     string      `json:"mac,omitempty"`
+	Message string      `json:"message,omitempty"`
+	Seconds uint32      `json:"seconds,omitempty"`
+	Force   bool        `json:"force,omitempty"`
+}
+
 type TransferDirection string
 
 const (

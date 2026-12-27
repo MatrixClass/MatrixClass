@@ -467,12 +467,25 @@ func (a *App) ExecutePower(action core.PowerAction) {
 }
 
 func (a *App) ExecutePowerTargets(action core.PowerAction, targets []string) {
+	a.executePowerTargets(action, targets, core.PowerCommand{})
+}
+
+// executePowerTargets sends one power command; cmd carries the countdown
+// notice (Message, Seconds) and Force from the remote power dialog.
+func (a *App) executePowerTargets(action core.PowerAction, targets []string, cmd core.PowerCommand) {
 	if action == core.PowerWake {
 		a.wakeStudents(targets)
 		return
 	}
+	payload := map[string]any{
+		"action":  action,
+		"mac":     "",
+		"message": cmd.Message,
+		"seconds": cmd.Seconds,
+		"force":   cmd.Force,
+	}
 	if len(targets) == 0 {
-		a.sendControlEnvelope(protocol.MsgPowerCommand, map[string]any{"action": action, "mac": ""}, nil)
+		a.sendControlEnvelope(protocol.MsgPowerCommand, payload, nil)
 		a.statusNote = fmt.Sprintf("已发送全班电源指令: %s", action)
 		return
 	}
@@ -481,8 +494,8 @@ func (a *App) ExecutePowerTargets(action core.PowerAction, targets []string) {
 		macMap[st.ID] = st.MAC
 	}
 	for _, id := range targets {
-		mac := macMap[id]
-		a.sendControlEnvelope(protocol.MsgPowerCommand, map[string]any{"action": action, "mac": mac}, []string{id})
+		payload["mac"] = macMap[id]
+		a.sendControlEnvelope(protocol.MsgPowerCommand, payload, []string{id})
 	}
 	if len(targets) > 1 {
 		a.statusNote = fmt.Sprintf("已对 %d 台学生发送电源指令: %s", len(targets), action)
@@ -519,7 +532,7 @@ func (a *App) wakeStudents(targets []string) {
 				missing++
 				continue
 			}
-			if a.opts.Control == nil || a.opts.Control.ExecutePower(core.PowerWake, mac) != nil {
+			if a.opts.Control == nil || a.opts.Control.ExecutePower(core.PowerCommand{Action: core.PowerWake, MAC: mac}) != nil {
 				failed++
 				continue
 			}

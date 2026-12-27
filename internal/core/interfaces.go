@@ -41,7 +41,7 @@ type ControlEngine interface {
 	InjectInput(ev RemoteInputEvent) error
 	SetScreenLock(locked bool, message string) error
 	ApplyPolicy(rule PolicyRule) error
-	ExecutePower(action PowerAction, macAddr string) error
+	ExecutePower(cmd PowerCommand) error
 }
 
 type ClassroomService interface {

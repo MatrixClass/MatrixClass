@@ -87,8 +87,8 @@ func (m *Manager) ApplyPolicy(rule core.PolicyRule) error {
 	return nil
 }
 
-func (m *Manager) ExecutePower(action core.PowerAction, macAddr string) error {
-	return m.power.Execute(action, macAddr)
+func (m *Manager) ExecutePower(cmd core.PowerCommand) error {
+	return m.power.Execute(cmd)
 }
 
 func (m *Manager) Start(ctx context.Context) (string, error) {

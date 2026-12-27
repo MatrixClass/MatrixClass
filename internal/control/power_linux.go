@@ -58,11 +58,11 @@ func newPlatformPowerExecutor() PowerExecutor {
 	return &linuxPowerExecutor{command: runLinuxPowerCommand, bus: linuxSharedDBus{}, getenv: os.Getenv, pid: os.Getpid(), uid: os.Getuid()}
 }
 
-func (e *linuxPowerExecutor) Shutdown(timeoutSec uint32, reason string) error {
+func (e *linuxPowerExecutor) Shutdown(timeoutSec uint32, reason string, _ bool) error {
 	return e.powerAction("shutdown", timeoutSec, reason)
 }
 
-func (e *linuxPowerExecutor) Reboot(timeoutSec uint32, reason string) error {
+func (e *linuxPowerExecutor) Reboot(timeoutSec uint32, reason string, _ bool) error {
 	return e.powerAction("reboot", timeoutSec, reason)
 }
 

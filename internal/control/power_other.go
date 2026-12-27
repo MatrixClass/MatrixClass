@@ -12,11 +12,11 @@ func newPlatformPowerExecutor() PowerExecutor {
 	return &noopPowerExecutor{}
 }
 
-func (n *noopPowerExecutor) Shutdown(timeoutSec uint32, reason string) error {
+func (n *noopPowerExecutor) Shutdown(timeoutSec uint32, reason string, _ bool) error {
 	return ErrPowerUnsupportedPlatform
 }
 
-func (n *noopPowerExecutor) Reboot(timeoutSec uint32, reason string) error {
+func (n *noopPowerExecutor) Reboot(timeoutSec uint32, reason string, _ bool) error {
 	return ErrPowerUnsupportedPlatform
 }
 

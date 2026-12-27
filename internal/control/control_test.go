@@ -108,23 +108,26 @@ type mockPowerExecutor struct {
 	logoffs   int
 	lastDelay uint32
 	lastMsg   string
+	lastForce bool
 }
 
-func (m *mockPowerExecutor) Shutdown(timeoutSec uint32, reason string) error {
+func (m *mockPowerExecutor) Shutdown(timeoutSec uint32, reason string, force bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.shutdowns++
 	m.lastDelay = timeoutSec
 	m.lastMsg = reason
+	m.lastForce = force
 	return nil
 }
 
-func (m *mockPowerExecutor) Reboot(timeoutSec uint32, reason string) error {
+func (m *mockPowerExecutor) Reboot(timeoutSec uint32, reason string, force bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reboots++
 	m.lastDelay = timeoutSec
 	m.lastMsg = reason
+	m.lastForce = force
 	return nil
 }
 
@@ -570,22 +573,25 @@ func TestWOLMagicPacketEncodingAndPowerDispatch(t *testing.T) {
 		},
 	})
 
-	if err := power.Execute(core.PowerWake, "11:22:33:44:55:66"); err != nil {
+	if err := power.Execute(core.PowerCommand{Action: core.PowerWake, MAC: "11:22:33:44:55:66"}); err != nil {
 		t.Fatalf("Execute(wake) error = %v", err)
 	}
 	if sentAddr != "192.168.1.255:9" || len(sentPkt) != WOLMagicPacketSize {
 		t.Fatalf("unexpected WOL dispatch: addr=%q len=%d", sentAddr, len(sentPkt))
 	}
-	if err := power.Execute(core.PowerShutdown, ""); err != nil || exec.shutdowns != 1 || exec.lastDelay != 15 {
+	if err := power.Execute(core.PowerCommand{Action: core.PowerShutdown}); err != nil || exec.shutdowns != 1 || exec.lastDelay != 15 {
 		t.Fatalf("Execute(shutdown) failed: err=%v exec=%+v", err, exec)
 	}
-	if err := power.Execute(core.PowerReboot, ""); err != nil || exec.reboots != 1 {
+	if err := power.Execute(core.PowerCommand{Action: core.PowerShutdown, Seconds: 40, Message: "教师将关闭您的计算机。", Force: true}); err != nil || exec.lastDelay != 40 || exec.lastMsg != "教师将关闭您的计算机。" || !exec.lastForce {
+		t.Fatalf("Execute(shutdown with notice) failed: err=%v exec=%+v", err, exec)
+	}
+	if err := power.Execute(core.PowerCommand{Action: core.PowerReboot}); err != nil || exec.reboots != 1 {
 		t.Fatalf("Execute(reboot) failed: err=%v exec=%+v", err, exec)
 	}
-	if err := power.Execute(core.PowerLogoff, ""); err != nil || exec.logoffs != 1 {
+	if err := power.Execute(core.PowerCommand{Action: core.PowerLogoff}); err != nil || exec.logoffs != 1 {
 		t.Fatalf("Execute(logoff) failed: err=%v exec=%+v", err, exec)
 	}
-	if err := power.Execute("hibernate", ""); !errors.Is(err, ErrUnsupportedPowerAct) {
+	if err := power.Execute(core.PowerCommand{Action: "hibernate"}); !errors.Is(err, ErrUnsupportedPowerAct) {
 		t.Fatalf("unsupported action err = %v, want %v", err, ErrUnsupportedPowerAct)
 	}
 }
@@ -665,7 +671,7 @@ func TestManagerControlEngineIntegration(t *testing.T) {
 		t.Fatalf("expected policy LockScreen=false to release policy-initiated lock")
 	}
 
-	if err := engine.ExecutePower(core.PowerLogoff, ""); err != nil || powerExec.logoffs != 1 {
+	if err := engine.ExecutePower(core.PowerCommand{Action: core.PowerLogoff}); err != nil || powerExec.logoffs != 1 {
 		t.Fatalf("engine.ExecutePower error = %v, logoffs = %d", err, powerExec.logoffs)
 	}
 }

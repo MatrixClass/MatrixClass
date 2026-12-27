@@ -341,12 +341,9 @@ func (rt *Runtime) wireHandlers() {
 				}
 			}
 		case protocol.MsgPowerCommand:
-			var req struct {
-				Action core.PowerAction `json:"action"`
-				MAC    string           `json:"mac"`
-			}
-			if err := json.Unmarshal(env.Payload, &req); err == nil {
-				_ = rt.Control.ExecutePower(req.Action, req.MAC)
+			var cmd core.PowerCommand
+			if err := json.Unmarshal(env.Payload, &cmd); err == nil {
+				_ = rt.Control.ExecutePower(cmd)
 			}
 		case protocol.MsgRemoteInputEvent:
 			var ev core.RemoteInputEvent

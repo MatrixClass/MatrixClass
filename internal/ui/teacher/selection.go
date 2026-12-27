@@ -550,10 +550,10 @@ func (a *App) attachStudentContextMenu(elem ui.Element, st core.StudentInfo) {
 			a.ExecutePowerTargets(core.PowerWake, targets)
 		}
 		if m.Item(prefix + "远程重启").Chosen() {
-			a.ExecutePowerTargets(core.PowerReboot, targets)
+			a.openPowerDialog(core.PowerReboot)
 		}
 		if m.Item(prefix + "远程关机").Chosen() {
-			a.ExecutePowerTargets(core.PowerShutdown, targets)
+			a.openPowerDialog(core.PowerShutdown)
 		}
 		if batch {
 			m.Separator()

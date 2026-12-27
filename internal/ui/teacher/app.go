@@ -261,6 +261,14 @@ type App struct {
 	exitPassInput            string
 	exitPassConfirm          string
 	exitPassError            string
+	powerOpen                bool
+	powerAction              core.PowerAction
+	powerTargets             []string
+	powerForce               bool
+	powerNotify              bool
+	powerMessage             string
+	powerSeconds             string
+	powerError               string
 	classOpen                bool
 	classEditIdx             int
 	classDeleteIdx           int
@@ -375,6 +383,9 @@ func New(opts Options) *App {
 		itemBounds:               make(map[string]ui.Rect),
 		marqueeBase:              make(map[string]bool),
 		lockMessage:              "请注意听讲，教师已锁定屏幕。",
+		powerForce:               true,
+		powerMessage:             defaultPowerMessage,
+		powerSeconds:             "30",
 		lockOnDisconnectTimeout:  "10",
 		activeModeLabel:          "待机监听",
 		statusNote:               "就绪 · 局域网低延迟组播通道正常",
@@ -818,8 +829,8 @@ func (a *App) BuildMenu() *mygo.Menu {
 				{Label: "重置学生端退出密码", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.resetStudentExitPassword() }},
 				mygo.Separator(),
 				{Label: "远程开机 (WOL)", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.ExecutePower(core.PowerWake) }},
-				{Label: "远程重启选中机", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.ExecutePower(core.PowerReboot) }},
-				{Label: "远程关机选中机", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.ExecutePower(core.PowerShutdown) }},
+				{Label: "远程重启选中机", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.openPowerDialog(core.PowerReboot) }},
+				{Label: "远程关机选中机", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.openPowerDialog(core.PowerShutdown) }},
 			},
 		},
 		{
@@ -876,6 +887,10 @@ func (a *App) View(c *ui.Context) {
 
 	ui.Modal(c, &a.exitPassOpen, func() {
 		a.buildExitPasswordModal(c, pal)
+	})
+
+	ui.Modal(c, &a.powerOpen, func() {
+		a.buildPowerDialog(c, pal)
 	})
 	if !a.exitPassOpen {
 		a.exitPassTargets = nil

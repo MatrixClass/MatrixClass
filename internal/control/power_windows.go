@@ -27,18 +27,18 @@ func newPlatformPowerExecutor() PowerExecutor {
 	return &windowsPowerExecutor{}
 }
 
-func (w *windowsPowerExecutor) Shutdown(timeoutSec uint32, reason string) error {
+func (w *windowsPowerExecutor) Shutdown(timeoutSec uint32, message string, force bool) error {
 	if err := enableShutdownPrivilege(); err != nil {
 		return err
 	}
-	return initiateShutdown(timeoutSec, reason, false)
+	return initiateShutdown(timeoutSec, message, force, false)
 }
 
-func (w *windowsPowerExecutor) Reboot(timeoutSec uint32, reason string) error {
+func (w *windowsPowerExecutor) Reboot(timeoutSec uint32, message string, force bool) error {
 	if err := enableShutdownPrivilege(); err != nil {
 		return err
 	}
-	return initiateShutdown(timeoutSec, reason, true)
+	return initiateShutdown(timeoutSec, message, force, true)
 }
 
 func (w *windowsPowerExecutor) Logoff() error {
@@ -52,24 +52,30 @@ func (w *windowsPowerExecutor) Logoff() error {
 	return nil
 }
 
-func initiateShutdown(timeoutSec uint32, reason string, reboot bool) error {
+// initiateShutdown calls InitiateSystemShutdownExW: with timeoutSec > 0 and a
+// message Windows shows the countdown notice to the user first; force closes
+// apps without asking.
+func initiateShutdown(timeoutSec uint32, message string, force, reboot bool) error {
 	var msgPtr *uint16
-	if reason != "" {
-		p, err := windows.UTF16PtrFromString(reason)
+	if message != "" {
+		p, err := windows.UTF16PtrFromString(message)
 		if err != nil {
 			return err
 		}
 		msgPtr = p
 	}
-	var rebootFlag uintptr
+	var rebootFlag, forceFlag uintptr
 	if reboot {
 		rebootFlag = 1
+	}
+	if force {
+		forceFlag = 1
 	}
 	ret, _, err := procInitiateSystemShutdownW.Call(
 		0,
 		uintptr(unsafe.Pointer(msgPtr)),
 		uintptr(timeoutSec),
-		1,
+		forceFlag,
 		rebootFlag,
 		uintptr(shtdnReasonFlagUse),
 	)
