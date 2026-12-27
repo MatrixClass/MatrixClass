@@ -19,6 +19,7 @@ func (a *App) DismissClass() {
 	a.checkInSubmitted = false
 	a.checkInClass, a.checkInName, a.checkInNo = "", "", ""
 	a.checkInRoster, a.checkInPick, a.checkInManual = nil, -1, false
+	a.statusNote = "已连接频道: " + a.channel
 	inCheckIn := a.mode == ModeCheckIn
 	a.mu.Unlock()
 	if inCheckIn {

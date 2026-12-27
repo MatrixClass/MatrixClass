@@ -3,6 +3,7 @@ package student
 import (
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -90,6 +91,9 @@ func TestStudentDismissClassClearsCheckInState(t *testing.T) {
 	}
 	if app.Mode() != ModeBar {
 		t.Fatalf("mode = %d, want the floating bar", app.Mode())
+	}
+	if strings.Contains(app.statusNote, "签到成功") || !strings.Contains(app.statusNote, "已连接频道") {
+		t.Fatalf("status note after dismiss = %q, want the connected note", app.statusNote)
 	}
 }
 
