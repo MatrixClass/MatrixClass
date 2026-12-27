@@ -106,10 +106,22 @@ func HeartbeatFresh(path string, now time.Time, staleAfter time.Duration) bool {
 // the guard relaunch the client, which the single-instance lock turns into a
 // harmless no-op.
 func StartHeartbeat(ctx context.Context, path string, interval time.Duration) {
+	StartHeartbeatWithProbe(ctx, path, interval, nil)
+}
+
+// StartHeartbeatWithProbe is StartHeartbeat for a client that must also be
+// responsive: while alive reports false the heartbeat is not refreshed, so a
+// frozen window goes stale and the watchdog restarts the client.
+func StartHeartbeatWithProbe(ctx context.Context, path string, interval time.Duration, alive func() bool) {
 	if interval <= 0 {
 		interval = DefaultHeartbeatInterval
 	}
-	_ = WriteHeartbeat(path, time.Now())
+	if alive == nil {
+		alive = func() bool { return true }
+	}
+	if alive() {
+		_ = WriteHeartbeat(path, time.Now())
+	}
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
@@ -118,7 +130,9 @@ func StartHeartbeat(ctx context.Context, path string, interval time.Duration) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				_ = WriteHeartbeat(path, time.Now())
+				if alive() {
+					_ = WriteHeartbeat(path, time.Now())
+				}
 			}
 		}
 	}()

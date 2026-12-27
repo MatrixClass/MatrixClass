@@ -78,7 +78,7 @@ func main() {
 	// service) treats a stale heartbeat as a hung or dead client.
 	hbCtx, hbCancel := context.WithCancel(context.Background())
 	defer hbCancel()
-	guard.StartHeartbeat(hbCtx, guard.DefaultHeartbeatPath(paths.DataDir), guard.DefaultHeartbeatInterval)
+	guard.StartHeartbeatWithProbe(hbCtx, guard.DefaultHeartbeatPath(paths.DataDir), guard.DefaultHeartbeatInterval, uiResponsive)
 
 	// A student killed or crashed while "禁止上网" was active leaves the
 	// Windows system proxy pointing at our local filter. Put the original
@@ -197,6 +197,7 @@ func main() {
 			Content:       ui.View(app.View),
 		}))
 		app.AttachWindow(win)
+		setUIWindow(win)
 		app.InstallTray()
 		app.EnsureExitPasswordConfigured()
 	})

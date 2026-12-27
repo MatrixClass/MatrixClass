@@ -136,6 +136,17 @@ func TestStartHeartbeatRefreshesUntilCancelled(t *testing.T) {
 	cancel()
 }
 
+func TestStartHeartbeatWithProbeSkipsWhenNotAlive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "guard", "student.heartbeat")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	guard.StartHeartbeatWithProbe(ctx, path, 10*time.Millisecond, func() bool { return false })
+	time.Sleep(80 * time.Millisecond)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("a frozen client must not refresh the heartbeat: stat err=%v", err)
+	}
+}
+
 func TestAcquireLockSingleInstance(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "guard", "guard.lock")
 	lock, err := guard.AcquireLock(path)
