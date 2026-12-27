@@ -199,6 +199,23 @@ func (s *Service) UpdateTelemetry(id string, rttMs int, lossRate float64) error 
 	return nil
 }
 
+// UpdateLinkSpeed records the NIC link speed a student reported (0 = unknown).
+func (s *Service) UpdateLinkSpeed(id string, mbps int) error {
+	s.mu.Lock()
+	st, ok := s.students[id]
+	if !ok {
+		s.mu.Unlock()
+		return ErrStudentNotFound
+	}
+	st.LinkSpeedMbps = mbps
+	s.students[id] = st
+	callbacks := s.snapshotListenersLocked()
+	s.mu.Unlock()
+
+	notifyListeners(callbacks)
+	return nil
+}
+
 func (s *Service) TouchStudent(id string) {
 	s.mu.Lock()
 	st, ok := s.students[id]

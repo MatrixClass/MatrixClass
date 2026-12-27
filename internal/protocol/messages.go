@@ -90,6 +90,7 @@ const (
 	MsgExamRejected    MsgType = 70
 	MsgDeviceRename    MsgType = 71
 	MsgClassDismiss    MsgType = 72
+	MsgLinkSpeed       MsgType = 73
 )
 
 var (

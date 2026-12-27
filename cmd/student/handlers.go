@@ -130,13 +130,12 @@ func (rt *Runtime) syncGuardConfig(rule core.PolicyRule) {
 func (rt *Runtime) sendRegistration(sess core.Session, mac string) {
 	channel := rt.App.Channel()
 	env, err := protocol.NewEnvelope(protocol.MsgStudentRegister, rt.studentID, core.StudentInfo{
-		ID:            rt.studentID,
-		StudentNo:     rt.studentNo,
-		MachineName:   rt.App.MachineName(),
-		MAC:           mac,
-		Channel:       channel,
-		Status:        core.StatusOnline,
-		LinkSpeedMbps: linkSpeedMbps(rt.Transport.NetworkStatus().LocalAddress, sess.RemoteAddr()),
+		ID:          rt.studentID,
+		StudentNo:   rt.studentNo,
+		MachineName: rt.App.MachineName(),
+		MAC:         mac,
+		Channel:     channel,
+		Status:      core.StatusOnline,
 	})
 	if err == nil {
 		env.Channel = channel
@@ -184,6 +183,15 @@ func (rt *Runtime) wireHandlers() {
 				pong.Channel = rt.App.Channel()
 				pong.Timestamp = time.Now().UnixMilli()
 				_ = sess.SendEnvelope(pong)
+			}
+			// Ping is the only recurring tick: report the current link speed so
+			// the teacher card follows a cable/negotiation change.
+			if speed, err := protocol.NewEnvelope(protocol.MsgLinkSpeed, rt.studentID, map[string]int{
+				"mbps": linkSpeedMbps(rt.Transport.NetworkStatus().LocalAddress, sess.RemoteAddr()),
+			}); err == nil {
+				speed.Channel = rt.App.Channel()
+				speed.Timestamp = time.Now().UnixMilli()
+				_ = sess.SendEnvelope(speed)
 			}
 		case protocol.MsgBroadcastStart:
 			var cfg core.BroadcastConfig

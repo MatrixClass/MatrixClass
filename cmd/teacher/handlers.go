@@ -59,6 +59,13 @@ func (rt *Runtime) wireHandlers() {
 				}
 				_ = rt.Classroom.UpdateTelemetry(senderID, rtt, rt.Transport.Stats().PacketLossRate)
 			}
+		case protocol.MsgLinkSpeed:
+			var req struct {
+				Mbps int `json:"mbps"`
+			}
+			if err := json.Unmarshal(env.Payload, &req); err == nil {
+				_ = rt.Classroom.UpdateLinkSpeed(senderID, req.Mbps)
+			}
 		case protocol.MsgStudentRegister:
 			var st core.StudentInfo
 			if err := json.Unmarshal(env.Payload, &st); err == nil {

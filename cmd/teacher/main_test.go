@@ -1013,3 +1013,51 @@ func TestCheckInStateResyncedOnRegistration(t *testing.T) {
 	register()
 	expectQuiet("after 下课")
 }
+
+// Link speed is not part of registration: the student reports it on every ping
+// so the card follows a cable or negotiation change.
+func TestLinkSpeedReportedOnPingUpdatesStudent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	address := freeUDPAddr(t)
+	server, err := NewRuntime("1", "linkspeed-test", "teacher", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	if err := server.Start(ctx, address, "teacher"); err != nil {
+		t.Fatal(err)
+	}
+	client := transport.NewManager(transport.WithTeacherAddr(address), transport.WithDiscoveryConfig(transport.DiscoveryConfig{Port: 0}))
+	defer client.Close()
+	if err := client.StartStudent(ctx, "1"); err != nil {
+		t.Fatal(err)
+	}
+	registration, err := protocol.NewEnvelope(protocol.MsgStudentRegister, "speed-student", core.StudentInfo{ID: "speed-student", Channel: "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SendTo("", registration); err != nil {
+		t.Fatal(err)
+	}
+	waitForTeacherCondition(t, 2*time.Second, func() bool {
+		_, ok := server.Classroom.GetStudent("speed-student")
+		return ok
+	})
+	if st, _ := server.Classroom.GetStudent("speed-student"); st.LinkSpeedMbps != 0 {
+		t.Fatalf("registration carried a link speed: %d", st.LinkSpeedMbps)
+	}
+	for _, want := range []int{1000, 100} {
+		env, err := protocol.NewEnvelope(protocol.MsgLinkSpeed, "speed-student", map[string]int{"mbps": want})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := client.SendTo("", env); err != nil {
+			t.Fatal(err)
+		}
+		waitForTeacherCondition(t, 2*time.Second, func() bool {
+			st, ok := server.Classroom.GetStudent("speed-student")
+			return ok && st.LinkSpeedMbps == want
+		})
+	}
+}
