@@ -182,6 +182,9 @@ func (a *App) buildFileDistributeContent(c *ui.Context, pal theme.Palette) {
 			ui.Text(c, "学生机接收路径（留空则默认发送到学生机桌面）").FontSize(11).TextColor(pal.TextMuted)
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.TextInput(c, &a.remoteDir).Placeholder("默认: 学生机桌面 (Desktop)").Grow(1)
+				if ui.Button(c, "浏览...").Padding(4, 10).Clicked() {
+					a.openRemoteDirPicker()
+				}
 				ui.Checkbox(c, &a.autoOpenFile, "到达后自动打开")
 			})
 		})
@@ -421,6 +424,37 @@ func (a *App) openQueueFolderPicker() {
 		apply := func() {
 			a.AddQueuedFiles(paths)
 			a.statusNote = fmt.Sprintf("已添加 %d 个文件夹到分发队列", len(paths))
+		}
+		if fw != nil {
+			fw.Update(apply)
+		} else if w != nil {
+			w.Update(apply)
+		} else {
+			apply()
+		}
+	}()
+}
+
+// openRemoteDirPicker fills the student receive path from a folder picked on
+// this machine: classrooms share drive letters and the Windows layout, so the
+// picked path is a reference the teacher only has to fix up for the student's
+// user name.
+func (a *App) openRemoteDirPicker() {
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Title:     "选择本机文件夹作为参考（学生机上对应的位置）",
+			Directory: true,
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		a.mu.Lock()
+		fw := a.fileDistWin
+		w := a.win
+		a.mu.Unlock()
+		apply := func() {
+			a.remoteDir = paths[0]
+			a.statusNote = "已参考本机路径填入，学生机上的用户名不同请改成学生机的用户名"
 		}
 		if fw != nil {
 			fw.Update(apply)

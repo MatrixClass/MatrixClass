@@ -528,6 +528,9 @@ func TestTeacherFileDistributeQueueWindow(t *testing.T) {
 	if !tester.HasText("学生机接收路径（留空则默认发送到学生机桌面）") {
 		t.Fatalf("expected default desktop path hint in file distribution view")
 	}
+	if !tester.HasText("浏览...") {
+		t.Fatalf("expected a local browse button next to the receive path")
+	}
 
 	app.AddQueuedFiles([]string{`C:\tmp\lesson1.pdf`, `C:\tmp\slides.pptx`, `C:\tmp\lesson1.pdf`})
 	tester.Frame()
