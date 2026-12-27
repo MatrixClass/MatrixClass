@@ -525,7 +525,7 @@ func TestTeacherFileDistributeQueueWindow(t *testing.T) {
 	if !app.fileDistModal {
 		t.Fatalf("expected fileDistModal=true after OpenFileDistributeWindow")
 	}
-	if !tester.HasText("学生机接收路径（留空则默认发送到学生机桌面）") {
+	if !tester.HasText("点击“浏览”是选择本地的路径，实际请确认学生机路径是否存在") {
 		t.Fatalf("expected default desktop path hint in file distribution view")
 	}
 	if !tester.HasText("浏览...") {

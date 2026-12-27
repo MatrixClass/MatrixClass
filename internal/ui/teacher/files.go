@@ -179,7 +179,7 @@ func (a *App) buildFileDistributeContent(c *ui.Context, pal theme.Palette) {
 		})
 
 		ui.Column(c).FillWidth().Padding(10).Radius(3).Background(pal.Card).Border(1, pal.CardBorder).Gap(6).Children(func() {
-			ui.Text(c, "学生机接收路径（留空则默认发送到学生机桌面）").FontSize(11).TextColor(pal.TextMuted)
+			ui.Text(c, "学生机接收路径（留空则默认发送到学生机桌面；点击“浏览”是选择本地的路径，实际请确认学生机路径是否存在）").FontSize(11).TextColor(pal.TextMuted)
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.TextInput(c, &a.remoteDir).Placeholder("默认: 学生机桌面 (Desktop)").Grow(1)
 				if ui.Button(c, "浏览...").Padding(4, 10).Clicked() {
@@ -454,7 +454,7 @@ func (a *App) openRemoteDirPicker() {
 		a.mu.Unlock()
 		apply := func() {
 			a.remoteDir = paths[0]
-			a.statusNote = "已参考本机路径填入，学生机上的用户名不同请改成学生机的用户名"
+			a.statusNote = "已填入本机路径，请确认学生机上该路径是否存在"
 		}
 		if fw != nil {
 			fw.Update(apply)
