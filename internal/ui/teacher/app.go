@@ -54,6 +54,7 @@ type Options struct {
 
 const (
 	TabSeatMap = iota
+	TabCheckIn
 	TabMonitorWall
 	TabMyTheatre
 	TabExamStats
@@ -413,6 +414,7 @@ func New(opts Options) *App {
 		blockedSitesInput:        "",
 		allowedSitesInput:        "",
 	}
+	app.syncClassBook()
 	app.Start(context.Background())
 	app.loadPersistedState()
 	app.syncRuntimeFlags()
@@ -824,6 +826,7 @@ func (a *App) BuildMenu() *mygo.Menu {
 			Label: "视图(&V)",
 			Submenu: []*mygo.MenuItem{
 				{Label: "设备视图", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.mainTab = TabSeatMap; a.Invalidate() }},
+				{Label: "点名签到", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.mainTab = TabCheckIn; a.Invalidate() }},
 				{Label: "屏幕监控", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.mainTab = TabMonitorWall; a.Invalidate() }},
 				{Label: "网络影院", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.mainTab = TabMyTheatre; a.Invalidate() }},
 				{Label: "随堂测验", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.mainTab = TabExamStats; a.Invalidate() }},

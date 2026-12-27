@@ -78,8 +78,12 @@ func (a *App) buildToolbar(c *ui.Context, pal theme.Palette) {
 				a.mainTab = TabExamStats
 				a.statusNote = "随堂测验与统计面板已打开"
 			})
-			a.toolbarButton(c, pal, "点名签到", theme.IconCheckIn, false, func() {
-				a.StartCheckIn()
+			a.toolbarButton(c, pal, "点名签到", theme.IconCheckIn, a.mainTab == TabCheckIn, func() {
+				if !a.checkInActive {
+					a.StartCheckIn() // switches to the 点名签到 page
+					return
+				}
+				a.mainTab = TabCheckIn
 			})
 			a.toolbarButton(c, pal, "随机抽人", theme.IconRandomPick, a.pickerOpen, func() {
 				a.OpenRandomPick()
@@ -135,7 +139,7 @@ func (a *App) buildBody(c *ui.Context, pal theme.Palette, students []core.Studen
 func (a *App) buildMainWorkspace(c *ui.Context, pal theme.Palette, students []core.StudentInfo) {
 	ui.Column(c).Fill().Background(pal.Canvas).Children(func() {
 		ui.Row(c).Background(pal.ChromeBar).Padding(4, 10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.CardBorder).Children(func() {
-			ui.Tabs(c, &a.mainTab, "设备视图", "屏幕监控", "网络影院", "随堂测验", "文件与作业")
+			ui.Tabs(c, &a.mainTab, "设备视图", "点名签到", "屏幕监控", "网络影院", "随堂测验", "文件与作业")
 			ui.Spacer(c)
 			ui.Checkbox(c, &a.broadcastWindowed, "窗口模式广播").OnChange(func() {
 				a.syncRuntimeFlags()
@@ -148,6 +152,8 @@ func (a *App) buildMainWorkspace(c *ui.Context, pal theme.Palette, students []co
 		switch a.mainTab {
 		case TabSeatMap:
 			a.buildSeatMapTab(c, pal, students)
+		case TabCheckIn:
+			a.buildCheckInTab(c, pal, students)
 		case TabMonitorWall:
 			a.buildMonitorWallTab(c, pal, students)
 		case TabMyTheatre:
@@ -430,8 +436,6 @@ func (a *App) buildRightSidebar(c *ui.Context, pal theme.Palette, students []cor
 }
 
 func (a *App) buildSideChatQueue(c *ui.Context, pal theme.Palette, students []core.StudentInfo) {
-	a.buildCheckInCard(c, pal)
-
 	var raised []core.StudentInfo
 	for _, st := range students {
 		if st.HandRaised {
@@ -499,55 +503,83 @@ func (a *App) buildSideChatQueue(c *ui.Context, pal theme.Palette, students []co
 	})
 }
 
-// buildCheckInCard is the compact "who is still missing" card above the hand
-// queue. Teachers use it to nag the few machines that never clicked 签到.
-func (a *App) buildCheckInCard(c *ui.Context, pal theme.Palette) {
+// buildCheckInTab is the 点名签到 page: the round's counters and actions, the
+// class whose roster the students pick from (with 管理班级...), and the same
+// device cards as 设备视图 so who checked in is visible at a glance.
+func (a *App) buildCheckInTab(c *ui.Context, pal theme.Palette, students []core.StudentInfo) {
 	sum := a.checkInSummary()
-	if !a.checkInActive && sum.Checked == 0 {
-		return
-	}
-	ui.Column(c).Key("checkin-card").Background(pal.Card).Border(1, pal.CardBorder).Radius(3).Padding(8).Gap(6).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Image(c, theme.IconCheckIn).Size(16, 16)
-			ui.Text(c, "点名签到").FontSize(12).Bold()
-			if a.checkInActive {
-				ui.Badge(c, "点名中").Background(pal.Selection).TextColor(pal.Accent)
-			}
-			ui.Spacer(c)
-			ui.Badge(c, fmt.Sprintf("已签到 %d / 应到 %d", sum.Checked, sum.Expected))
-		})
-
-		if len(sum.Pending) > 0 {
-			ui.Text(c, "未签到："+checkInNameList(sum.Pending)).FontSize(11).TextColor(pal.TextMuted)
-		} else if sum.Expected > 0 {
-			ui.Text(c, "应到机位已全部签到").FontSize(11).TextColor(pal.TextMuted)
-		}
-		if len(sum.Offline) > 0 {
-			ui.Text(c, fmt.Sprintf("离线 %d 台不计入应到", len(sum.Offline))).FontSize(11).TextColor(pal.TextMuted)
-		}
-
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			if a.checkInActive {
-				label := "提醒未签到"
+	entries := a.rosterEntries()
+	ui.Column(c).Grow(1).FillWidth().Children(func() {
+		ui.Column(c).Padding(12).Gap(8).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Image(c, theme.IconCheckIn).Size(18, 18)
+				ui.Text(c, "点名签到").FontSize(15).Bold().SingleLine()
+				if a.checkInActive {
+					ui.Badge(c, "点名中").Background(pal.Selection).TextColor(pal.Accent)
+				} else {
+					ui.Badge(c, "未开始")
+				}
+				ui.Badge(c, fmt.Sprintf("已签到 %d / 应到 %d", sum.Checked, sum.Expected))
 				if len(sum.Pending) > 0 {
-					label = fmt.Sprintf("提醒未签到 (%d)", len(sum.Pending))
+					ui.Text(c, "未签到："+checkInNameList(sum.Pending)).FontSize(11).TextColor(pal.TextMuted).SingleLine()
+				} else if sum.Expected > 0 {
+					ui.Text(c, "应到机位已全部签到").FontSize(11).TextColor(pal.TextMuted).SingleLine()
 				}
-				if ui.Button(c, label).Padding(2, 8).Clicked() {
-					a.RemindUncheckedStudents()
+				if len(sum.Offline) > 0 {
+					ui.Text(c, fmt.Sprintf("离线 %d 台不计入应到", len(sum.Offline))).FontSize(11).TextColor(pal.TextMuted).SingleLine()
 				}
-				if ui.Button(c, "结束点名").Padding(2, 8).Clicked() {
-					a.EndCheckIn()
-				}
-			} else {
-				if ui.Button(c, "再点名一次").Padding(2, 8).Clicked() {
+				ui.Spacer(c)
+				if a.checkInActive {
+					label := "提醒未签到"
+					if len(sum.Pending) > 0 {
+						label = fmt.Sprintf("提醒未签到 (%d)", len(sum.Pending))
+					}
+					if ui.Button(c, label).Padding(3, 10).Clicked() {
+						a.RemindUncheckedStudents()
+					}
+					if ui.Button(c, "结束点名").Padding(3, 10).Clicked() {
+						a.EndCheckIn()
+					}
+				} else if ui.PrimaryButton(c, "发起点名").Padding(3, 12).Clicked() {
 					a.StartCheckIn()
 				}
-			}
-			if ui.Button(c, "下课").Padding(2, 8).Tooltip("结束本次签到并清空学生姓名、学号、班级").Clicked() {
-				a.DismissClass()
-			}
+				if ui.Button(c, "下课").Padding(3, 10).Tooltip("结束本次签到并清空学生姓名、学号、班级").Clicked() {
+					a.DismissClass()
+				}
+			})
+
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Text(c, "当前班级："+a.classBook.Active).FontSize(12).Bold().SingleLine()
+				ui.Badge(c, fmt.Sprintf("名单 %d 人", len(entries)))
+				if len(entries) == 0 {
+					ui.Text(c, "还没有名单：发起点名后学生在弹窗里手动填写姓名、学号和班级。").FontSize(11).TextColor(pal.TextMuted).SingleLine()
+				}
+				ui.Spacer(c)
+				if ui.Button(c, "管理班级...").Padding(2, 10).Tooltip("新建、编辑和激活班级，编辑当前班级名单").Clicked() {
+					a.openClassManager()
+				}
+			})
 		})
+
+		scroll := ui.Scroll(c).Grow(1).Padding(12).Gap(10).ScrollbarAxes(false, true).Scrollbars(true).KeepScrollbars(true)
+		a.attachBlankAreaContextMenu(scroll, students)
+		a.attachMarqueeElement(scroll, "", students)
+		scroll.Children(func() {
+			if len(students) == 0 {
+				ui.Box(c).Padding(24).Center().Children(func() {
+					ui.Text(c, "当前分组暂无学生机在线").TextColor(pal.TextMuted)
+				})
+				return
+			}
+			ui.Grid(c).Columns(seatGridColumns(scroll.Bounds().W)).Gap(seatGridGap).FillWidth().Children(func() {
+				for _, st := range students {
+					a.buildSeatCard(c, pal, st, students)
+				}
+			})
+		})
+		a.drawMarqueeOverlay(c, pal, scroll.Bounds())
 	})
+	a.suppressClear = false
 }
 
 // studentInfoLine is the checked-in identity shown under the machine name.

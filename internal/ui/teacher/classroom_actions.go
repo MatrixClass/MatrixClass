@@ -290,6 +290,7 @@ func (a *App) StartCheckIn() {
 		a.opts.Classroom.StartCheckIn()
 	}
 	a.checkInActive = true
+	a.mainTab = TabCheckIn
 	a.statusNote = "已发起课堂点名签到，等待学生提交"
 	a.sendControlEnvelope(protocol.MsgCheckInStart, map[string]any{"channel": a.channel, "roster": a.rosterEntries()}, nil)
 }
