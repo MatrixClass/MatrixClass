@@ -171,6 +171,7 @@ func runWatchdog(paths apppaths.Paths) int {
 		RebootOnGiveUp:  fileCfg.RebootOnGiveUp,
 		MaxRestarts:     fileCfg.MaxRestarts,
 		Events:          events,
+		BeforeLaunch:    killStaleClients,
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

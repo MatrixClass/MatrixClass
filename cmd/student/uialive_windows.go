@@ -15,6 +15,8 @@ var uiWindow atomic.Uintptr
 
 var procSendMessageTimeout = syscall.NewLazyDLL("user32.dll").NewProc("SendMessageTimeoutW")
 
+var procIsWindow = syscall.NewLazyDLL("user32.dll").NewProc("IsWindow")
+
 func setUIWindow(w *mygo.Window) {
 	if w != nil {
 		uiWindow.Store(w.NativeHandle())
@@ -27,6 +29,11 @@ func setUIWindow(w *mygo.Window) {
 func uiResponsive() bool {
 	h := uiWindow.Load()
 	if h == 0 {
+		return true
+	}
+	// A handle that is gone (window recreated or torn down) must not look like
+	// a frozen UI thread, or the client would be restarted forever.
+	if ok, _, _ := procIsWindow.Call(h); ok == 0 {
 		return true
 	}
 	var res uintptr

@@ -119,7 +119,22 @@ func TestEmbeddedWatchdogRelaunchesClient(t *testing.T) {
 		t.Skip("end-to-end watchdog test takes about ten seconds")
 	}
 	dir := t.TempDir()
-	cmd := exec.Command(os.Args[0])
+	// The watchdog kills other copies of its own image before launching a
+	// client (a hung client holds the single-instance lock), so it must not
+	// run under the test binary's name.
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatalf("locate test binary: %v", err)
+	}
+	watchdog := filepath.Join(dir, "matrixclass-watchdog-test.exe")
+	raw, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatalf("read test binary: %v", err)
+	}
+	if err := os.WriteFile(watchdog, raw, 0o755); err != nil {
+		t.Fatalf("copy test binary: %v", err)
+	}
+	cmd := exec.Command(watchdog)
 	cmd.Env = append(os.Environ(), "MC_WATCHDOG_TEST_DIR="+dir, "MC_WATCHDOG_TEST_STUDENT=1")
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start watchdog: %v", err)

@@ -404,6 +404,70 @@ func TestSupervisorRelaunchesHungClientWithStaleHeartbeat(t *testing.T) {
 	mu.Unlock()
 }
 
+func TestSupervisorRunsBeforeLaunchHookBeforeEveryLaunch(t *testing.T) {
+	dir := t.TempDir()
+	events, _ := guard.NewEventLog(guard.DefaultEventsPath(dir), nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var mu sync.Mutex
+	var order []string
+	var procs []*blockingProcess
+	sup := guard.New(guard.Config{
+		StudentPath:   "matrixclass-student",
+		DataDir:       dir,
+		PollInterval:  5 * time.Millisecond,
+		StaleAfter:    40 * time.Millisecond,
+		MaxRestarts:   5,
+		RestartWindow: time.Minute,
+		BaseBackoff:   5 * time.Millisecond,
+		MaxBackoff:    10 * time.Millisecond,
+		Events:        events,
+		BeforeLaunch: func() {
+			mu.Lock()
+			order = append(order, "before")
+			mu.Unlock()
+		},
+		Launch: func(string, []string) (guard.Process, error) {
+			mu.Lock()
+			order = append(order, "launch")
+			p := newBlockingProcess(0)
+			procs = append(procs, p)
+			mu.Unlock()
+			// A hung client started outside the watchdog never refreshes the
+			// heartbeat; the hook is what lets the watchdog kill it first.
+			return p, nil
+		},
+	})
+	done := make(chan error, 1)
+	go func() { done <- sup.Run(ctx) }()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(order)
+		mu.Unlock()
+		if n >= 4 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	mu.Lock()
+	got := append([]string(nil), order...)
+	leftover := append([]*blockingProcess(nil), procs...)
+	mu.Unlock()
+	for _, p := range leftover {
+		_ = p.Kill()
+	}
+	if len(got) < 4 || got[0] != "before" || got[1] != "launch" || got[2] != "before" || got[3] != "launch" {
+		t.Fatalf("hook order = %v, want before/launch before/launch", got)
+	}
+}
+
 func TestSupervisorSkipsLaunchWhenClientAlreadyAlive(t *testing.T) {
 	dir := t.TempDir()
 	if err := guard.WriteHeartbeat(guard.DefaultHeartbeatPath(dir), time.Now()); err != nil {

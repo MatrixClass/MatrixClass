@@ -71,6 +71,9 @@ type Config struct {
 	// RebootOnGiveUp invokes Reboot once when the budget is spent. Default
 	// false.
 	RebootOnGiveUp bool
+	// BeforeLaunch runs right before each launch. The embedded watchdog uses
+	// it to kill a hung client that still holds the single-instance lock.
+	BeforeLaunch func()
 
 	// Clock, Launcher and Reboot are injectable for tests.
 	Now    func() time.Time
@@ -244,6 +247,9 @@ func (s *Supervisor) Run(ctx context.Context) error {
 				args = append(args, "-autostart")
 			}
 			attempts++
+			if cfg.BeforeLaunch != nil {
+				cfg.BeforeLaunch()
+			}
 			p, err := cfg.Launch(cfg.StudentPath, args)
 			if err != nil {
 				s.log(Event{Event: EventLaunchFailed, Attempt: attempts, Message: err.Error()})
