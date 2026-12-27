@@ -182,7 +182,7 @@ func (a *App) buildClassModal(c *ui.Context, pal theme.Palette) {
 			ui.Text(c, "班级名称").FontSize(12).Bold().Grow(1)
 			ui.Text(c, "人数").FontSize(12).Bold().Width(50)
 			ui.Text(c, "激活").FontSize(12).Bold().Width(40)
-			ui.Text(c, "操作").FontSize(12).Bold().Width(170)
+			ui.Text(c, "操作").FontSize(12).Bold().Width(220)
 		})
 		ui.Divider(c)
 		ui.Scroll(c).Grow(1).FillWidth().Gap(6).ScrollbarAxes(false, true).Scrollbars(true).KeepScrollbars(true).Children(func() {
@@ -199,24 +199,29 @@ func (a *App) buildClassModal(c *ui.Context, pal theme.Palette) {
 					ui.Text(c, name).FontSize(13).Grow(1)
 					ui.Text(c, fmt.Sprintf("%d", len(core.ParseRoster(cl.Roster)))).FontSize(12).Width(50)
 					ui.Text(c, mark).FontSize(12).Width(40)
-					if ui.Button(c, "激活").FontSize(11).Padding(3, 8).Clicked() {
-						a.activateClass(i)
-					}
-					if ui.Button(c, "编辑").FontSize(11).Padding(3, 8).Clicked() {
-						a.editClass(i)
-					}
-					// Two clicks: one click on 删除 arms the row, so a class and
-					// its roster are never wiped by a mis-click.
-					if a.classDeleteIdx == i {
-						if ui.Button(c, "确认删除").FontSize(11).Padding(3, 8).Clicked() {
-							a.deleteClass(i)
+					// Same 220 as the header's 操作 column: auto-width buttons
+					// otherwise steal width from the name column and every
+					// column right of it shifts.
+					ui.Row(c).Width(220).AlignItems(ui.Center).Gap(8).Children(func() {
+						if ui.Button(c, "激活").FontSize(11).Padding(3, 8).Clicked() {
+							a.activateClass(i)
 						}
-						if ui.Button(c, "取消").FontSize(11).Padding(3, 8).Clicked() {
-							a.classDeleteIdx = -1
+						if ui.Button(c, "编辑").FontSize(11).Padding(3, 8).Clicked() {
+							a.editClass(i)
 						}
-					} else if ui.Button(c, "删除").FontSize(11).Padding(3, 8).Clicked() {
-						a.classDeleteIdx = i
-					}
+						// Two clicks: one click on 删除 arms the row, so a class and
+						// its roster are never wiped by a mis-click.
+						if a.classDeleteIdx == i {
+							if ui.Button(c, "确认删除").FontSize(11).Padding(3, 8).Clicked() {
+								a.deleteClass(i)
+							}
+							if ui.Button(c, "取消").FontSize(11).Padding(3, 8).Clicked() {
+								a.classDeleteIdx = -1
+							}
+						} else if ui.Button(c, "删除").FontSize(11).Padding(3, 8).Clicked() {
+							a.classDeleteIdx = i
+						}
+					})
 				})
 			}
 		})
