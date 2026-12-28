@@ -126,6 +126,8 @@ type App struct {
 	updateChecker       *updates.Checker
 	updatePrefix        string
 	updateDraft         updates.Source
+	updateProxy         string
+	updateProxyDraft    string
 	updateVersion       string
 	exitPasswordPath    string
 	exitPasswordStore   *exitpass.Store

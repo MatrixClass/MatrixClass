@@ -16,6 +16,7 @@ import (
 	"nexlab/internal/transport"
 	"nexlab/internal/ui/theme"
 	"nexlab/internal/ui/winfit"
+	"nexlab/internal/updatepkg"
 	"nexlab/internal/updates"
 )
 
@@ -475,30 +476,49 @@ func (a *App) ExitPasswordView(c *ui.Context) {
 }
 
 func (a *App) loadUpdateSource() {
-	if a.exitPasswordPath != "" {
-		data, err := os.ReadFile(filepath.Join(filepath.Dir(a.exitPasswordPath), "student-update-source"))
-		if err == nil {
+	if dataDir := a.updateSourceDir(); dataDir != "" {
+		if data, err := os.ReadFile(filepath.Join(dataDir, "student-update-source")); err == nil {
 			a.updatePrefix = strings.TrimSpace(string(data))
 		}
+		if data, err := os.ReadFile(filepath.Join(dataDir, "student-update-proxy")); err == nil {
+			a.updateProxy = strings.TrimSpace(string(data))
+		}
 	}
+	_ = updatepkg.SetProxy(a.updateProxy)
 	a.updateDraft = updates.NewSource(a.updatePrefix)
+	a.updateProxyDraft = a.updateProxy
+}
+
+func (a *App) updateSourceDir() string {
+	if a.exitPasswordPath == "" {
+		return ""
+	}
+	return filepath.Dir(a.exitPasswordPath)
 }
 
 func (a *App) saveUpdateSource() error {
 	prefix, err := a.updateDraft.Prefix()
-	if err != nil || prefix == a.updatePrefix {
+	if err != nil {
 		return err
 	}
-	if a.exitPasswordPath != "" {
-		dir := filepath.Dir(a.exitPasswordPath)
+	proxy, err := updatepkg.NormalizeProxy(a.updateProxyDraft)
+	if err != nil {
+		return err
+	}
+	dir := a.updateSourceDir()
+	if dir != "" {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(dir, "student-update-source"), []byte(prefix), 0600); err != nil {
-			return err
+		for name, value := range map[string]string{"student-update-source": prefix, "student-update-proxy": proxy} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0600); err != nil {
+				return err
+			}
 		}
 	}
 	a.updatePrefix = prefix
+	a.updateProxy = proxy
+	_ = updatepkg.SetProxy(proxy)
 	return nil
 }
 
@@ -574,6 +594,7 @@ func (a *App) MachineName() string {
 func (a *App) showSettingsWindow() {
 	a.mu.Lock()
 	a.updateDraft = updates.NewSource(a.updatePrefix)
+	a.updateProxyDraft = a.updateProxy
 	mainWin := a.win
 	a.channelInput = a.channel
 	a.deviceNameInput = a.machineName
@@ -661,7 +682,7 @@ func (a *App) SettingsView(c *ui.Context) {
 				ui.Text(c, "只接受此指纹的教师端控制本机。更换教师机密钥后需在此清空或更新。").FontSize(11).TextColor(theme.GetPalette(false).TextMuted)
 			}
 			ui.Text(c, "学生端 · 版本 "+a.updateVersion).FontSize(12).Bold()
-			a.updateChecker.View(c, nil, &a.updateDraft, nil)
+			a.updateChecker.View(c, nil, &a.updateDraft, &a.updateProxyDraft)
 		})
 		cfg := transport.NetworkConfig{TeacherIP: strings.TrimSpace(a.teacherIP), Mode: networkModeValue(a.networkMode), InterfaceName: a.networkInterface, IgnoreVirtual: a.ignoreVirtual, IgnoreVPN: a.ignoreVPN}
 		deviceName := strings.TrimSpace(a.deviceNameInput)

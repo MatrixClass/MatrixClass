@@ -19,6 +19,7 @@ import (
 	"nexlab/internal/protocol"
 	"nexlab/internal/transport"
 	"nexlab/internal/ui/demo"
+	"nexlab/internal/updatepkg"
 )
 
 type blockingStudentFiles struct {
@@ -778,14 +779,22 @@ func TestStudentUpdatesAreManualOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	tester.Frame()
+	if !tester.HasText("更新代理") {
+		t.Fatal("student update settings lack the proxy field")
+	}
+	app.updateProxyDraft = "127.0.0.1:7890"
+	defer updatepkg.SetProxy("")
 	if err := tester.Click("保存"); err != nil {
 		t.Fatal(err)
 	}
 	tester.Frame()
 	reopened := New(opts)
 	defer reopened.Close()
-	if reopened.updatePrefix != "https://gh-proxy.com/" {
+	if reopened.updatePrefix != "https://gh-proxy.com/" || reopened.updateProxy != "http://127.0.0.1:7890" {
 		t.Fatal("update source lost")
+	}
+	if updatepkg.HTTPClient() == http.DefaultClient {
+		t.Fatal("student update proxy not installed")
 	}
 }
 
