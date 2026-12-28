@@ -788,13 +788,16 @@ func TestStudentUpdatesAreManualOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	tester.Frame()
+	if err := updatepkg.SetProxy(""); err != nil || updatepkg.HTTPClient() != http.DefaultClient {
+		t.Fatal("proxy not cleared before reopening")
+	}
 	reopened := New(opts)
 	defer reopened.Close()
 	if reopened.updatePrefix != "https://gh-proxy.com/" || reopened.updateProxy != "http://127.0.0.1:7890" {
 		t.Fatal("update source lost")
 	}
 	if updatepkg.HTTPClient() == http.DefaultClient {
-		t.Fatal("student update proxy not installed")
+		t.Fatal("saved update proxy not applied on startup")
 	}
 }
 
