@@ -1374,7 +1374,7 @@ func TestTeacherUpdatePreference(t *testing.T) {
 		t.Fatal(err)
 	}
 	tester.Frame()
-	if app.settingsTab != "更新" || tester.HasText("开发者：") || !tester.HasText("更新源") {
+	if app.settingsTab != "更新" || tester.HasText("开发者：") || !tester.HasText("更新源") || !tester.HasText("更新代理") {
 		t.Fatal("about shortcut did not navigate to updates")
 	}
 	if !app.autoCheckDraft || !tester.HasText("检查更新") || !tester.HasText("GitHub 直连") {
