@@ -661,7 +661,7 @@ func (a *App) SettingsView(c *ui.Context) {
 				ui.Text(c, "只接受此指纹的教师端控制本机。更换教师机密钥后需在此清空或更新。").FontSize(11).TextColor(theme.GetPalette(false).TextMuted)
 			}
 			ui.Text(c, "学生端 · 版本 "+a.updateVersion).FontSize(12).Bold()
-			a.updateChecker.View(c, nil, &a.updateDraft)
+			a.updateChecker.View(c, nil, &a.updateDraft, nil)
 		})
 		cfg := transport.NetworkConfig{TeacherIP: strings.TrimSpace(a.teacherIP), Mode: networkModeValue(a.networkMode), InterfaceName: a.networkInterface, IgnoreVirtual: a.ignoreVirtual, IgnoreVPN: a.ignoreVPN}
 		deviceName := strings.TrimSpace(a.deviceNameInput)

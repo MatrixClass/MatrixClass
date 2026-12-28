@@ -19,6 +19,7 @@ import (
 	"nexlab/internal/remoteexec"
 	"nexlab/internal/store"
 	"nexlab/internal/ui/theme"
+	"nexlab/internal/updatepkg"
 	"nexlab/internal/updates"
 )
 
@@ -86,6 +87,8 @@ type App struct {
 	updateChecker      updates.Checker
 	updatePrefix       string
 	updateDraft        updates.Source
+	updateProxy        string
+	updateProxyDraft   string
 	autoCheck          bool
 	autoCheckDraft     bool
 	fingerprintDraft   bool
@@ -517,6 +520,8 @@ func (a *App) loadPersistedState() {
 		a.fingerprintEnabled = cfg.FingerprintEnabled
 		a.autoCheck = !cfg.DisableUpdateCheck
 		a.updatePrefix = cfg.UpdatePrefix
+		a.updateProxy = cfg.UpdateProxy
+		_ = updatepkg.SetProxy(a.updateProxy)
 		a.dark = false
 		if strings.TrimSpace(cfg.CollectSaveDir) != "" {
 			a.collectSaveDir = cfg.CollectSaveDir
@@ -639,6 +644,7 @@ func (a *App) savePersistedSettings() error {
 		FingerprintEnabled: a.fingerprintEnabled,
 		DisableUpdateCheck: !a.autoCheck,
 		UpdatePrefix:       a.updatePrefix,
+		UpdateProxy:        a.updateProxy,
 		Dark:               a.dark,
 		CollectSaveDir:     a.collectSaveDir,
 		MonitorFPS:         a.monitorFPS,

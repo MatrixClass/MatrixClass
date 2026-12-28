@@ -20,6 +20,7 @@ import (
 	"nexlab/internal/protocol"
 	"nexlab/internal/transport"
 	"nexlab/internal/ui/theme"
+	"nexlab/internal/updatepkg"
 	"nexlab/internal/updates"
 )
 
@@ -27,6 +28,7 @@ import (
 func (a *App) openSettings() {
 	a.syncClassBook()
 	a.updateDraft = updates.NewSource(a.updatePrefix)
+	a.updateProxyDraft = a.updateProxy
 	a.autoCheckDraft = a.autoCheck
 	a.fingerprintDraft = a.fingerprintEnabled
 	a.channelInput = a.persistedChannel()
@@ -132,7 +134,7 @@ func (a *App) buildSettingsModal(c *ui.Context, pal theme.Palette) {
 					ui.Scroll(c).Grow(1).FillWidth().Gap(12).ScrollbarAxes(false, true).Scrollbars(true).Children(func() {
 						ui.Text(c, "软件更新").FontSize(16).Bold()
 						ui.Text(c, "教师端 · 当前版本 "+AppVersion).FontSize(12).TextColor(pal.TextMuted)
-						a.updateChecker.View(c, &a.autoCheckDraft, &a.updateDraft)
+						a.updateChecker.View(c, &a.autoCheckDraft, &a.updateDraft, &a.updateProxyDraft)
 					})
 				case settingsTabAbout:
 					ui.Scroll(c).Grow(1).FillWidth().Gap(8).ScrollbarAxes(false, true).Scrollbars(true).Children(func() { a.buildSettingsAboutPage(c, pal) })
@@ -159,8 +161,15 @@ func (a *App) applySettings() {
 		a.settingsTab = settingsTabUpdates
 		return
 	}
-	previousPrefix := a.updatePrefix
+	proxy, err := updatepkg.NormalizeProxy(a.updateProxyDraft)
+	if err != nil {
+		a.settingsTab = settingsTabUpdates
+		return
+	}
+	previousPrefix, previousProxy := a.updatePrefix, a.updateProxy
 	a.updatePrefix = prefix
+	a.updateProxy = proxy
+	_ = updatepkg.SetProxy(proxy)
 	previousAutoCheck := a.autoCheck
 	a.autoCheck = a.autoCheckDraft
 	previous := a.fingerprintEnabled
@@ -181,6 +190,8 @@ func (a *App) applySettings() {
 	if err := a.savePersistedSettings(); err != nil {
 		a.autoCheck = previousAutoCheck
 		a.updatePrefix = previousPrefix
+		a.updateProxy = previousProxy
+		_ = updatepkg.SetProxy(previousProxy)
 		a.fingerprintEnabled = previous
 		a.statusNote = "设置保存失败：" + err.Error()
 	} else if previous != a.fingerprintEnabled {

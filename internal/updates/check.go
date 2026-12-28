@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/mod/semver"
+
+	"nexlab/internal/updatepkg"
 )
 
 const latestAPI = "https://api.github.com/repos/MatrixClass/MatrixClass/releases/latest"
@@ -40,7 +42,7 @@ func check(ctx context.Context, endpoint, page, current string) (Release, error)
 	}
 	request.Header.Set("User-Agent", "MatrixClass-UpdateCheck")
 	request.Header.Set("Accept", "application/vnd.github+json")
-	response, err := http.DefaultClient.Do(request)
+	response, err := updatepkg.HTTPClient().Do(request)
 	if err != nil {
 		if ctx.Err() == nil {
 			return checkRedirect(ctx, page, current)
@@ -67,7 +69,8 @@ func checkRedirect(ctx context.Context, page, current string) (Release, error) {
 	if err != nil {
 		return Release{}, err
 	}
-	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := *updatepkg.HTTPClient()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	response, err := client.Do(request)
 	if err != nil {
 		return Release{}, errors.New("无法连接更新源，请检查网络或切换来源")

@@ -140,7 +140,7 @@ func fetch(ctx context.Context, url string, limit int64, dst io.Writer) (int64, 
 	if err != nil {
 		return 0, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := HTTPClient().Do(req)
 	if err != nil {
 		return 0, errors.New("无法连接发布服务器")
 	}

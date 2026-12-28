@@ -3,6 +3,7 @@ package teacher
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"nexlab/internal/protocol"
 	"nexlab/internal/store"
 	"nexlab/internal/ui/demo"
+	"nexlab/internal/updatepkg"
 )
 
 type blockingTeacherFiles struct {
@@ -1399,14 +1401,19 @@ func TestTeacherUpdatePreference(t *testing.T) {
 	if !tester.HasText("镜像 · gh-proxy.com") || app.autoCheckDraft {
 		t.Fatal("switching tabs lost pending preferences")
 	}
+	app.updateProxyDraft = "127.0.0.1:7890"
+	defer updatepkg.SetProxy("")
 	if err := tester.Click("保存并应用"); err != nil {
 		t.Fatal(err)
 	}
 	tester.Frame()
 	reopened := New(Options{Store: db})
 	defer reopened.Close()
-	if reopened.autoCheck || reopened.updatePrefix != "https://gh-proxy.com/" {
+	if reopened.autoCheck || reopened.updatePrefix != "https://gh-proxy.com/" || reopened.updateProxy != "http://127.0.0.1:7890" {
 		t.Fatal("update preferences lost")
+	}
+	if updatepkg.HTTPClient() == http.DefaultClient {
+		t.Fatal("update proxy was not installed")
 	}
 }
 

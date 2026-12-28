@@ -98,7 +98,7 @@ func downloadLinks(c *ui.Context) {
 	ui.Link(c, "备用入口", downloadHTML).FontSize(12)
 }
 
-func (checker *Checker) View(c *ui.Context, automatic *bool, source *Source) {
+func (checker *Checker) View(c *ui.Context, automatic *bool, source *Source, proxy *string) {
 	ui.Divider(c)
 	if automatic != nil {
 		ui.Checkbox(c, automatic, "启动时自动检查更新")
@@ -125,9 +125,22 @@ func (checker *Checker) View(c *ui.Context, automatic *bool, source *Source) {
 			checker.clearStatus()
 		}
 	}
+	if proxy != nil {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "更新代理").FontSize(12)
+			if ui.TextInput(c, proxy).Grow(1).Placeholder("可选：仅检查更新和下载走代理，如 http://127.0.0.1:7890 或 socks5://127.0.0.1:10808").ReadOnly(busy).Changed() {
+				checker.clearStatus()
+			}
+		})
+	}
 	ui.Row(c).FillWidth().Gap(8).Children(func() {
 		if _, err := source.Prefix(); err != nil {
 			status = err.Error()
+		}
+		if proxy != nil {
+			if _, err := updatepkg.NormalizeProxy(*proxy); err != nil {
+				status = err.Error()
+			}
 		}
 		ui.Text(c, status).FontSize(12).Grow(1)
 		if failed {

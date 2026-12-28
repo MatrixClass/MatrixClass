@@ -48,7 +48,7 @@ func TestMirrorPicker(t *testing.T) {
 		source := NewSource("")
 		checker := new(Checker)
 		tester := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Children(func() { checker.View(c, nil, &source) })
+			ui.Column(c).Fill().Children(func() { checker.View(c, nil, &source, nil) })
 		}, 420, 340)
 		tester.Frame()
 		if err := tester.Click("GitHub 直连"); err != nil {
@@ -150,7 +150,7 @@ func TestDisabledStartupStillAllowsManualCheck(t *testing.T) {
 	}
 	source := NewSource("")
 	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { checker.View(c, nil, &source) })
+		ui.Column(c).Fill().Children(func() { checker.View(c, nil, &source, nil) })
 	}, 420, 220)
 	tester.Frame()
 	if len(tester.OpenedURLs()) != 0 {

@@ -226,7 +226,7 @@ func openRange(ctx context.Context, url string, start, end, total int64) (io.Rea
 	}
 	requestCtx, cancel := context.WithCancel(ctx)
 	watch := time.AfterFunc(30*time.Second, cancel)
-	resp, err := http.DefaultClient.Do(req.WithContext(requestCtx))
+	resp, err := HTTPClient().Do(req.WithContext(requestCtx))
 	if err != nil {
 		watch.Stop()
 		cancel()

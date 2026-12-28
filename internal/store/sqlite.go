@@ -23,6 +23,7 @@ type TeacherSettings struct {
 	FingerprintEnabled bool
 	DisableUpdateCheck bool
 	UpdatePrefix       string
+	UpdateProxy        string
 	Dark               bool
 	CollectSaveDir     string
 	MonitorFPS         float64
@@ -110,6 +111,7 @@ CREATE TABLE IF NOT EXISTS teacher_settings (
 	fingerprint_enabled INTEGER NOT NULL DEFAULT 0,
 	disable_update_check INTEGER NOT NULL DEFAULT 0,
 	update_prefix TEXT NOT NULL DEFAULT '',
+	update_proxy TEXT NOT NULL DEFAULT '',
 	dark INTEGER NOT NULL DEFAULT 0,
 	collect_save_dir TEXT NOT NULL DEFAULT '',
 	monitor_fps REAL NOT NULL DEFAULT 15,
@@ -202,6 +204,7 @@ CREATE TABLE IF NOT EXISTS exam_reopened (
 		"fingerprint_enabled":      "INTEGER NOT NULL DEFAULT 0",
 		"disable_update_check":     "INTEGER NOT NULL DEFAULT 0",
 		"update_prefix":            "TEXT NOT NULL DEFAULT ''",
+		"update_proxy":             "TEXT NOT NULL DEFAULT ''",
 		"lock_on_disconnect":       "INTEGER NOT NULL DEFAULT 0",
 		"lock_on_disconnect_after": "INTEGER NOT NULL DEFAULT 10",
 		"verify_signatures":        "INTEGER NOT NULL DEFAULT 0",
@@ -243,14 +246,14 @@ func (s *Store) LoadSettings() (TeacherSettings, bool, error) {
 	var out TeacherSettings
 	var useMcast, dark, spkMuted, micMuted, lockOnDisconnect, verifySignatures, restartOnGiveUp int
 	row := s.db.QueryRow(`SELECT channel, auth_username, auth_password_hash, use_multicast, dark, collect_save_dir, monitor_fps, monitor_qual,
-		speaker_volume, mic_volume, speaker_muted, mic_muted, policy_mode, blocked_apps, allowed_apps, blocked_sites, roster, lock_message, fingerprint_enabled, disable_update_check, update_prefix,
+		speaker_volume, mic_volume, speaker_muted, mic_muted, policy_mode, blocked_apps, allowed_apps, blocked_sites, roster, lock_message, fingerprint_enabled, disable_update_check, update_prefix, update_proxy,
 		lock_on_disconnect, lock_on_disconnect_after, verify_signatures, restart_on_give_up, classes,
 		bind_addr, offline_timeout, max_rate_kbps, mcast_chunk, broadcast_fps, broadcast_qual
 		FROM teacher_settings WHERE id = 1`)
 	err := row.Scan(
 		&out.Channel, &out.AuthUsername, &out.AuthPasswordHash, &useMcast, &dark, &out.CollectSaveDir, &out.MonitorFPS, &out.MonitorQual,
 		&out.SpeakerVolume, &out.MicVolume, &spkMuted, &micMuted,
-		&out.PolicyMode, &out.BlockedApps, &out.AllowedApps, &out.BlockedSites, &out.Roster, &out.LockMessage, &out.FingerprintEnabled, &out.DisableUpdateCheck, &out.UpdatePrefix,
+		&out.PolicyMode, &out.BlockedApps, &out.AllowedApps, &out.BlockedSites, &out.Roster, &out.LockMessage, &out.FingerprintEnabled, &out.DisableUpdateCheck, &out.UpdatePrefix, &out.UpdateProxy,
 		&lockOnDisconnect, &out.LockOnDisconnectAfter, &verifySignatures, &restartOnGiveUp, &out.Classes,
 		&out.BindAddr, &out.OfflineTimeout, &out.MaxRateKBps, &out.McastChunk, &out.BroadcastFPS, &out.BroadcastQual,
 	)
@@ -297,10 +300,10 @@ func (s *Store) SaveSettings(cfg TeacherSettings) error {
 	_, err := s.db.Exec(`INSERT INTO teacher_settings (
 		id, channel, auth_username, auth_password_hash, use_multicast, dark, collect_save_dir, monitor_fps, monitor_qual,
 		speaker_volume, mic_volume, speaker_muted, mic_muted,
-		policy_mode, blocked_apps, allowed_apps, blocked_sites, roster, lock_message, fingerprint_enabled, disable_update_check, update_prefix,
+		policy_mode, blocked_apps, allowed_apps, blocked_sites, roster, lock_message, fingerprint_enabled, disable_update_check, update_prefix, update_proxy,
 		lock_on_disconnect, lock_on_disconnect_after, verify_signatures, restart_on_give_up, classes,
 		bind_addr, offline_timeout, max_rate_kbps, mcast_chunk, broadcast_fps, broadcast_qual, updated_at
-	) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(id) DO UPDATE SET
 		channel=excluded.channel,
 		auth_username=excluded.auth_username,
@@ -309,6 +312,7 @@ func (s *Store) SaveSettings(cfg TeacherSettings) error {
 		fingerprint_enabled=excluded.fingerprint_enabled,
 		disable_update_check=excluded.disable_update_check,
 		update_prefix=excluded.update_prefix,
+		update_proxy=excluded.update_proxy,
 		dark=excluded.dark,
 		collect_save_dir=excluded.collect_save_dir,
 		monitor_fps=excluded.monitor_fps,
@@ -339,7 +343,7 @@ func (s *Store) SaveSettings(cfg TeacherSettings) error {
 		cfg.MonitorFPS, cfg.MonitorQual, cfg.SpeakerVolume, cfg.MicVolume,
 		boolToInt(cfg.SpeakerMuted), boolToInt(cfg.MicMuted),
 		cfg.PolicyMode, cfg.BlockedApps, cfg.AllowedApps, cfg.BlockedSites, cfg.Roster, cfg.LockMessage, boolToInt(cfg.FingerprintEnabled),
-		boolToInt(cfg.DisableUpdateCheck), cfg.UpdatePrefix,
+		boolToInt(cfg.DisableUpdateCheck), cfg.UpdatePrefix, cfg.UpdateProxy,
 		boolToInt(cfg.LockOnDisconnect), cfg.LockOnDisconnectAfter, boolToInt(cfg.VerifySignatures), boolToInt(cfg.RestartOnGiveUp), cfg.Classes,
 		cfg.BindAddr, cfg.OfflineTimeout, cfg.MaxRateKBps, cfg.McastChunk, cfg.BroadcastFPS, cfg.BroadcastQual, time.Now().UnixMilli(),
 	)
