@@ -128,7 +128,7 @@ func (checker *Checker) View(c *ui.Context, automatic *bool, source *Source, pro
 	if proxy != nil {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "更新代理").FontSize(12)
-			if ui.TextInput(c, proxy).Grow(1).Placeholder("可选：仅检查更新和下载走代理，如 http://127.0.0.1:7890 或 socks5://127.0.0.1:10808").ReadOnly(busy).Changed() {
+			if ui.TextInput(c, proxy).Grow(1).Placeholder("可选：仅检查更新和下载走代理，如 http://127.0.0.1:7890 或 socks5://用户:密码@127.0.0.1:10808").ReadOnly(busy).Changed() {
 				checker.clearStatus()
 			}
 		})

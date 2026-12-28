@@ -9,14 +9,14 @@ import (
 )
 
 // ErrBadProxy is returned for an address that is not a usable http/https/socks5 proxy.
-var ErrBadProxy = errors.New("请输入正确的代理地址，如 http://127.0.0.1:7890 或 socks5://127.0.0.1:10808")
+var ErrBadProxy = errors.New("请输入正确的代理地址，如 http://127.0.0.1:7890 或 socks5://用户:密码@127.0.0.1:10808")
 
 // proxyClient holds the client update traffic uses when a dedicated proxy is
 // configured; nil falls back to http.DefaultClient (direct / system proxy).
 var proxyClient atomic.Pointer[http.Client]
 
 // NormalizeProxy validates a dedicated update proxy address and returns it in
-// canonical form. A bare host:port means http://. "" clears the proxy.
+// canonical form. A bare host:port means http://; user[:pass]@ is allowed. "" clears the proxy.
 func NormalizeProxy(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -33,7 +33,8 @@ func NormalizeProxy(raw string) (string, error) {
 			err = ErrBadProxy
 		}
 	}
-	if err != nil || parsed.User != nil || parsed.Hostname() == "" || parsed.Port() == "" ||
+	if err != nil || parsed.Hostname() == "" || parsed.Port() == "" ||
+		(parsed.User != nil && parsed.User.Username() == "") ||
 		(parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return "", ErrBadProxy
 	}
