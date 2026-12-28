@@ -196,6 +196,10 @@ func RosterFromRows(rows [][]string) []RosterEntry {
 			}
 		}
 		if len(named) > 0 {
+			if !byName {
+				// Rows above the header are a title line, not students.
+				text.Reset()
+			}
 			byName = true
 			order = [3]int{-1, -1, -1}
 			for k, key := range []string{"学号", "姓名", "班级"} {

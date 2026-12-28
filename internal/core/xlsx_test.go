@@ -21,6 +21,17 @@ func TestRosterTemplateRoundTrip(t *testing.T) {
 	}
 }
 
+func TestRosterFromRowsSkipsTitleRowAboveHeader(t *testing.T) {
+	entries := RosterFromRows([][]string{
+		{"2026年秋季学生名单"},
+		{"学号", "姓名", "班级"},
+		{"20260101", "张三", "计算机1班"},
+	})
+	if len(entries) != 1 || entries[0].Name != "张三" {
+		t.Fatalf("title row leaked into roster: %+v", entries)
+	}
+}
+
 func TestRosterFromRowsFollowsTheHeaderColumns(t *testing.T) {
 	cases := []struct {
 		name string

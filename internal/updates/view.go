@@ -117,6 +117,14 @@ func (checker *Checker) View(c *ui.Context, automatic *bool, source *Source, pro
 				cancel()
 			}
 		} else if ui.Button(c, "检查更新").Disabled(busy).Clicked() {
+			if proxy != nil {
+				// The proxy is a draft until saved; 检查更新 must use what's typed.
+				if _, err := updatepkg.NormalizeProxy(*proxy); err != nil {
+					checker.clearStatus()
+					return
+				}
+				_ = updatepkg.SetProxy(*proxy)
+			}
 			checker.run(true, *source)
 		}
 	})

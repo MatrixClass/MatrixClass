@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"nexlab/internal/updatepkg"
 )
 
 func TestReleaseHasAsset(t *testing.T) {
@@ -63,6 +65,38 @@ func TestMirrorPicker(t *testing.T) {
 		if err != nil || prefix != "https://"+host+"/" || NewSource(prefix).mode != source.mode {
 			t.Fatalf("%s: %q %v", host, prefix, err)
 		}
+	}
+}
+
+// 检查更新 must use the proxy typed into the field, without saving the
+// settings modal first (issue #4 workflow).
+func TestCheckButtonAppliesTypedProxy(t *testing.T) {
+	defer updatepkg.SetProxy("")
+	if err := updatepkg.SetProxy(""); err != nil {
+		t.Fatal(err)
+	}
+	source := NewSource("")
+	proxy := "192.168.180.1:8888"
+	checker := new(Checker)
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { checker.View(c, nil, &source, &proxy) })
+	}, 520, 360)
+	tester.Frame()
+	if err := tester.Click("检查更新"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if updatepkg.HTTPClient() == http.DefaultClient {
+		t.Fatal("检查更新 did not apply the typed proxy")
+	}
+	// An invalid draft must not replace the working proxy.
+	proxy = "ftp://127.0.0.1:21"
+	tester.Frame()
+	if err := tester.Click("检查更新"); err != nil {
+		t.Fatal(err)
+	}
+	if updatepkg.HTTPClient() == http.DefaultClient {
+		t.Fatal("invalid proxy dropped the previous proxy")
 	}
 }
 
