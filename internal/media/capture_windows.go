@@ -144,6 +144,8 @@ type ScreenCapturer struct {
 	gdiBits        unsafe.Pointer
 	gdiW           int
 	gdiH           int
+	originX        int // desktop coordinates of the captured area's top-left
+	originY        int
 	rgbaBuf        []byte
 	lastWidth      int
 	lastHeight     int
@@ -313,6 +315,7 @@ func (c *ScreenCapturer) buildVideoFrameScaled(w, h, maxW, maxH int, withNV12 bo
 		out = make([]byte, need)
 		copy(out, c.rgbaBuf[:need])
 	}
+	overlayCursor(out, dstW, dstH, w, h, c.originX, c.originY)
 	frame := &core.VideoFrame{
 		Seq:       c.seq,
 		Codec:     core.CodecFrameZstd,
@@ -562,6 +565,7 @@ func (c *ScreenCapturer) captureGDI() (int, int, error) {
 	if w <= 0 || h <= 0 {
 		return 0, 0, ErrInvalidDimension
 	}
+	c.originX, c.originY = srcX, srcY
 
 	hwnd, _, _ := procGetDesktopWindow.Call()
 	hdcScreen, _, _ := procGetDC.Call(hwnd)
