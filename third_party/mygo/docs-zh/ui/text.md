@@ -17,10 +17,11 @@ ui.Textf(c, "%d files, %s", n, size).TextColor(c.Theme().TextMuted)
 ui.Link(c, "Read the docs", url).Underline().DecorationThickness(1).UnderlineOffset(4)
 ```
 
-`TextStroke(width, color)` 沿字形轮廓描边，描边位于填充之下，如同 CSS 的 `-webkit-text-stroke` 配合 `paint-order: stroke fill`：每个字形周围露出一半描边，形成一圈光晕，让标签在背后的任何内容上都清晰可读。一段文本的所有描边都绘制在该文本所有字形之下，所以描边绝不会盖住旁边的字形；内联元素的文本则用自己的描边绘制。图表中位于柱形上方、用背景色描边的标签：
+`TextStroke(width, color)` 沿字形轮廓描边，描边位于填充之下，如同 CSS 的 `-webkit-text-stroke` 配合 `paint-order: stroke fill`：每个字形周围露出一半描边，形成一圈光晕，让标签在背后的任何内容上都清晰可读。一段文本的所有描边都绘制在该文本所有字形之下，所以描边绝不会盖住旁边的字形；内联元素的文本则用自己的描边绘制。`Span` 的 `Stroke` 为它的文本描边，由 `NewTextStroke` 创建，可用于 `RichText`，也可用于应用自己绘制的排版（`ShapeRichText`、`Painter.TextLayout`）。图表中位于柱形上方、用背景色描边的标签：
 
 ```go
 ui.Text(c, "42%").TextColor(t.Text).TextStroke(3, t.Background)
+ui.RichText(c, ui.Span{Text: "Sale", Stroke: ui.NewTextStroke(2, t.Background)})
 ```
 
 `TextShadow(x, y, blur, color)` 投下文本的阴影，如同 CSS 的 `text-shadow`：以字形为形状，按 `x`、`y` 偏移若干 DIP 并用 `blur` 模糊，绘制在字形和描边下方，让照片上的说明文字更醒目。元素内部各文本也会投下这个阴影，或投下自己的阴影；颜色透明时不投阴影。`Span` 的 `Shadow` 为它的文本投下阴影，由 `NewTextShadow` 创建。下划线和删除线不投阴影，而且只会绘制一个阴影，CSS 则接受一个列表：
@@ -44,6 +45,15 @@ ui.Text(c, source).Font("monospace").TabSize(4)
 ui.Text(c, "Everything you need to ship a desktop app").FontSize(28).Bold().Balance()
 ```
 
+`Truncated` 报告上一帧是否用省略号截断了元素的文本，就像 `Bounds` 报告上一帧的盒子：第一帧和文本放得下时为 false。对没有自身文本的元素（例如 `Button`）调用时，它报告其内部的文本是否被截断。可以只在文本被截断时把完整文本显示为工具提示，就像 Web 上 `title` 配合 `text-overflow: ellipsis` 的用法：
+
+```go
+t := ui.Text(c, name).MaxLines(1)
+if t.Truncated() {
+	t.Tooltip(name)
+}
+```
+
 `Pretty` 避免段落的最后一行只剩一个词，实现了 CSS 的 `text-wrap: pretty` 至少具备的功能：从前一行挪一个词到末行，并尽量利用这两行的宽度，更前面的行保持不变。这样末行就不止一个词，也不影响段落其余部分。如果前一行没有多余的词，例如只有一个长词，就保持原样。`TextShape.Pretty` 为 `ShapeRichTextWith` 提供相同行为。
 
 `Selectable` 让用户用指针、Shift 和方向键选择文本，并复制它，例如错误消息或要粘贴到别处的标识符。
@@ -59,7 +69,7 @@ ui.Column(c).Selectable().Gap(12).Children(func() {
 
 拖动可以向任一方向跨过段落。Shift+单击和 Shift+方向键会扩展选区，在滚动容器边缘附近拖动会使其滚动。Cmd+C（Linux 和 Windows 上为 Ctrl+C）、编辑菜单的“复制”和上下文菜单会复制选中的文本，按段落构建的顺序用换行符连接。“全选”会选中整个容器，包括视口外已构建的段落。段落中的内联文本和链接会作为该段落的一部分被复制。
 
-容器上的 `CopyData` 决定复制时如何从所选段落的各部分写出内容，例如文稿应用用空行把它们连成文本，同时写出 HTML 以保留格式；`SelectedTexts` 则返回这些部分，供需要以其他方式复制它们的菜单项使用。段落末尾的文本增长时，选区会保留。
+容器上的 `CopyData` 决定复制时如何从所选段落的各部分写出内容，例如文稿应用用空行把它们连成文本，同时写出 HTML 以保留格式；`SelectedTexts` 则返回这些部分，供需要以其他方式复制它们的菜单项使用。段落末尾的文本增长时，选区会保留。`Selecting` 表示指针是否仍在选择，即按在文本上尚未松开：要为选区提供操作的应用（例如选区旁的按钮）可以在 `Selecting` 变为 false 时再显示它。
 
 嵌套的 `Selectable` 容器有各自的选区。按钮和文本输入保持自己的交互；它们的标签不会加入容器的选区。在文本或容器上使用 `Unselectable` 可以排除它的子树；内联元素跟随其段落的选区。修改选中的文本，或移除选区的一个端点，会清除共享选区。虚拟化列表只包含已经构建的段落，所以要选择整个文稿时，应使用普通的滚动容器。
 

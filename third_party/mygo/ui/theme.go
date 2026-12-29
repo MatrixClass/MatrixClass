@@ -17,6 +17,8 @@ type Theme struct {
 	Background Color
 	// Surface is the face of buttons, inputs and other controls;
 	// SurfaceHover and SurfacePressed while hovered or pressed.
+	// SurfacePressed also fills the chosen rows of a list without the
+	// focus.
 	Surface        Color
 	SurfaceHover   Color
 	SurfacePressed Color
@@ -175,8 +177,13 @@ func (t *Theme) Rem(n float32) float32 {
 }
 
 func defaultFontSize() float32 {
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		return 13
+	case "ios":
+		return 17 // UIFont's body
+	case "android":
+		return 16 // Material's body large
 	}
 	return 14
 }

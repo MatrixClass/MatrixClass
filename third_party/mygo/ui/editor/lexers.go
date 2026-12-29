@@ -567,7 +567,9 @@ func (m *markupLexer) Tokenize(line string, state uint64, tokens []Token) ([]Tok
 					out.add(i+tk.End, tk.Kind)
 				}
 			}
-			out.add(stop, TokenText)
+			if stop > i {
+				out.add(stop, TokenText)
+			}
 			i = stop
 			if end >= 0 {
 				mode, inner, ts = mlText, 0, 0

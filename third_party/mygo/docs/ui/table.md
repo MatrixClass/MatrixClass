@@ -70,14 +70,19 @@ block: separate ranges of cells, as Excel's Cmd-drag adds, are not chosen.
   column, and a click on its header every row. It does not sort.
 
 The cells of the block show as a chosen row does, in the accent color with
-the accent's text color, as do the row headers of whole rows chosen, and the
+the accent's text color while the table has the focus and in gray
+otherwise, as do the row headers of whole rows chosen, and the
 cell at `Cells.Cursor` in the row the keys move from has a border while the
 table has the focus. A cell holding the focus, as an editor in it, shows as
 it is. Chosen rows are not tinted whole. `SelectedColumns` returns the
 block's column IDs in the order shown, and `SelectColumns` chooses every row
 and a range of columns, for the app's own commands. `CellSelected(row, col)`
-tells a cell builder whether its cell is chosen, for text of its own color
-to show on the accent. A cell that reads its
+tells a cell builder whether its cell is chosen, and with `Emphasized(c)`
+whether it shows in the accent, for text of its own color to show on it;
+a block in `CellsStyle`'s colors, and a cell holding the focus, show as
+they do whatever it says.
+`KeepAccent` keeps the accent while the table does not have the focus. A
+cell that reads its
 row's click with `RowClicked`, or its double click with `RowDoubleClicked`,
 leaves the click to the row, so the block follows it.
 
@@ -107,7 +112,7 @@ ui.Table(c, &app.grid, cols, len(rows), func(row, col int) {
 	if text == "" {
 		text, color = "empty", c.Theme().TextMuted
 	}
-	if app.grid.CellSelected(row, col) {
+	if app.grid.CellSelected(row, col) && app.grid.Emphasized(c) {
 		color = c.Theme().AccentText // muted does not show on the accent
 	}
 	ui.Text(c, text).TextColor(color).SingleLine()
@@ -126,6 +131,20 @@ The user arranges the columns, as in Finder:
 - **Scrolling sideways.** Columns wider than the table scroll sideways, the
   header with them.
 - **Fixed columns.** A `Fixed` column stays where it is, as wide as it is.
+- **Frozen columns.** A `Frozen` column stays at the start of the table (on
+  the right, right to left) while the others scroll sideways under it. It is not `Fixed`: the user still
+  moves and resizes it. Only the columns from the first in a row are pinned,
+  each with a `Width` (or one the user gave it), and the pinned ones follow
+  the order of the columns. Give them room: the columns that scroll can only
+  be seen in what they leave, so pinned columns as wide as the table, or wider,
+  leave nothing of the others to see. The table does not unpin them.
+
+`ListState.VirtualColumns` makes the table build, in each row, only the
+columns in view and half its width of them on both sides, as it builds only
+the rows in view; the others are blocks as wide as they are, so that it
+scrolls as with all of them. It needs a `Width` for every column, else the
+table builds them all. The headers are built whole, and the cell builder is
+not called for a column out of view.
 
 `ListState.Columns` keeps the order and the widths, by the columns' `ID`s
 (their titles by default): set it from saved settings to restore them, and

@@ -42,6 +42,14 @@ type Options struct {
 	// the link has none; a link still being written has none yet. It is
 	// asked again whenever the paragraph changes: keep what it makes.
 	LinkIcon func(dest string, size float32) (InlineObject, bool)
+	// LinkColor, when set, colors the text of a link to dest, a
+	// mention's, a reference's and code's included, in place of
+	// Theme.Link when it returns true: a citation, or an aside, in a
+	// muted color. A color of alpha 0 is none, Theme.Link's, and a link
+	// still being written has none yet. The link keeps its hover. It is
+	// asked for each link shown whenever the view builds, as Resolve is,
+	// and paragraphs follow when its answers change.
+	LinkColor func(dest string) (Color, bool)
 	// Anchor scrolls to the heading of this slug, with or without its "#",
 	// or to the block AnchorBlock finds for it, when the document first
 	// shows, when another document replaces it, and when Anchor changes:
@@ -120,6 +128,9 @@ type Options struct {
 	// Block, when set, is asked first for each block, and builds it in
 	// its place when it returns true.
 	Block func(c *ui.Context, d *parser.Document, i int) bool
+	// frontmatter is set only by EnableFrontmatter, so views that don't
+	// use it don't link the collapsible block.
+	frontmatter func(*viewState, *ui.Context, int) ui.Element
 
 	// Reveal is how Stream shows text as it comes: DefaultReveal when nil.
 	Reveal *Reveal
@@ -225,6 +236,8 @@ type viewState struct {
 	reveal revealState
 	codes  map[int]*codeState
 	tables map[int]*tableState
+	// fmOpen tells that the block of front matter is open.
+	fmOpen bool
 	// scrollTo is a block to scroll into view, -1 for none.
 	scrollTo      int
 	anchor        string
@@ -413,6 +426,9 @@ func (st *viewState) blocks(c *ui.Context, parent int, tight bool, base spanStyl
 			// Footnotes show at the end, and an alert's marker not at all.
 			continue
 		}
+		if b.Kind == parser.Frontmatter && st.o.frontmatter == nil && st.o.Block == nil {
+			continue
+		}
 		top := float32(0)
 		if !first {
 			top = th.em(th.BlockSpacing)
@@ -426,7 +442,10 @@ func (st *viewState) blocks(c *ui.Context, parent int, tight bool, base spanStyl
 				top = max(top, th.em(th.Headings[b.Level-1].Top))
 			}
 		}
-		el := st.block(c, j, tight, base)
+		el, shown := st.block(c, j, tight, base)
+		if !shown {
+			continue
+		}
 		st.fadeIn(el, b)
 		if top > 0 {
 			el.Margin(top, 0, 0, 0)
@@ -443,12 +462,11 @@ func (st *viewState) blocks(c *ui.Context, parent int, tight bool, base spanStyl
 	}
 }
 
-// block builds block i.
-func (st *viewState) block(c *ui.Context, i int, tight bool, base spanStyle) ui.Element {
+// block builds block i, and reports whether it shows anything: hidden
+// front matter shows only where Options.Block builds it.
+func (st *viewState) block(c *ui.Context, i int, tight bool, base spanStyle) (ui.Element, bool) {
 	d := st.doc
 	o := st.o
-	th := &st.th
-	b := d.Block(i)
 	defer func(prev int) { st.cur = prev }(st.cur)
 	st.cur = i
 	if o.Block != nil {
@@ -456,13 +474,14 @@ func (st *viewState) block(c *ui.Context, i int, tight bool, base spanStyle) ui.
 		done := false
 		box.Children(func() { done = o.Block(c, d, i) })
 		if done {
-			return box
+			return box, true
 		}
-		return box.Children(func() { st.defaultBlock(c, i, tight, base) })
+		if d.Block(i).Kind == parser.Frontmatter && o.frontmatter == nil {
+			return box, false
+		}
+		return box.Children(func() { st.defaultBlock(c, i, tight, base) }), true
 	}
-	_ = b
-	_ = th
-	return st.defaultBlock(c, i, tight, base)
+	return st.defaultBlock(c, i, tight, base), true
 }
 
 func (st *viewState) defaultBlock(c *ui.Context, i int, tight bool, base spanStyle) ui.Element {
@@ -497,6 +516,8 @@ func (st *viewState) defaultBlock(c *ui.Context, i int, tight bool, base spanSty
 		el := ui.Text(c, html).Font(th.CodeFont).FontSize(th.em(th.CodeSize)).TextColor(th.Muted)
 		st.note(el.ID(), i, 0)
 		return el
+	case parser.Frontmatter:
+		return st.o.frontmatter(st, c, i)
 	case parser.MathBlock:
 		tex := strings.TrimRight(d.Lines(i), "\n")
 		if st.o.Math != nil {
@@ -579,6 +600,10 @@ func (st *viewState) para(i int, base spanStyle) *para {
 	sb.notes = st.noteNumber
 	sb.math = st.o.InlineMath
 	sb.linkIcon = st.o.LinkIcon
+	sb.linkColor = nil
+	if st.o.LinkColor != nil {
+		sb.linkColor = st.o.linkColor
+	}
 	sb.resolve, sb.resolvers = nil, st.o.resolvers()
 	if sb.resolvers != 0 {
 		sb.resolve = st.o.resolveInline
@@ -615,10 +640,27 @@ func (o *Options) resolveInline(in parser.Inline) (string, bool) {
 	return "", false
 }
 
+// linkColor returns the color LinkColor gives a link to dest, or none.
+func (o *Options) linkColor(dest string) Color {
+	if c, ok := o.LinkColor(dest); ok && c.A > 0 {
+		return c
+	}
+	return Color{}
+}
+
 // sameResolved reports whether the mentions, references and code of block i
 // resolve where they did as p was built, Options.Resolve and CodeLink set
-// or not alike.
+// or not alike, and whether its links take the colors they did,
+// Options.LinkColor set or not alike.
 func (st *viewState) sameResolved(i int, p *para) bool {
+	if (st.o.LinkColor != nil) != p.linkColor {
+		return false
+	}
+	for _, l := range p.colored {
+		if st.o.linkColor(l.dest) != l.color {
+			return false
+		}
+	}
 	if len(p.refs) == 0 {
 		return true
 	}
@@ -695,12 +737,13 @@ func (st *viewState) piece(c *ui.Context, block int, pc *piece) {
 			// or code, which Options.CodeLink did.
 			in.Dest, in.Auto = pc.dest, true
 		}
-		st.link(c, &in, func() { ui.RichText(c, pc.spans...) })
+		st.link(c, &in, pc.color, func() { ui.RichText(c, pc.spans...) })
 	}
 }
 
-// link builds a link to in.Dest whose text children builds.
-func (st *viewState) link(c *ui.Context, in *parser.Inline, children func()) {
+// link builds a link to in.Dest whose text children builds, in color, or
+// Theme.Link when it has none.
+func (st *viewState) link(c *ui.Context, in *parser.Inline, color Color, children func()) {
 	dest := in.Dest
 	var l ui.Element
 	switch {
@@ -724,7 +767,10 @@ func (st *viewState) link(c *ui.Context, in *parser.Inline, children func()) {
 	if st.o.LinkMenu != nil && !in.Pending && dest != "" && !strings.HasPrefix(dest, "#") {
 		l.ContextMenu(func(m *ui.Menu) { st.o.LinkMenu(m, dest) })
 	}
-	l.TextColor(st.th.Link)
+	if color.A == 0 {
+		color = st.th.Link
+	}
+	l.TextColor(color)
 	l.Children(children)
 	// What the tip says, which describes the link to assistive technology.
 	tip := in.Title
@@ -980,6 +1026,9 @@ func (st *viewState) footnotes(c *ui.Context) {
 		b := d.Block(i)
 		if b.Kind != parser.FootnoteDefinition {
 			continue
+		}
+		if first, _ := d.Footnote(b.Label()); first != i {
+			continue // a label defined again: the first definition holds
 		}
 		num := st.notes[parser.NormalizeLabel(b.Label())]
 		row := ui.Row(c).AlignItems(ui.Start).Margin(th.em(0.25), 0, 0, 0)
