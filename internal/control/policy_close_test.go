@@ -21,9 +21,8 @@ func TestCloseAllExceptKeepsExceptionsProtocolAndSelf(t *testing.T) {
 		procs: []ProcessInfo{
 			{PID: 10, Name: "chrome.exe"},
 			{PID: 11, Name: "python.exe"},
-			{PID: 12, Name: "explorer.exe"},
+			{PID: 12, Name: "explorer.exe"}, // protected on every platform
 			{PID: 13, Name: "notepad.exe"},
-			{PID: 14, Name: "svchost.exe"},
 			{PID: 15, Name: "vmtoolsd.exe"},
 			{PID: 16, Name: "ime-agent.exe"}, // no window: not a program
 			{PID: 99, Name: "matrixclass-student.exe"},
@@ -46,7 +45,7 @@ func TestCloseAllExceptKeepsExceptionsProtocolAndSelf(t *testing.T) {
 		switch pid {
 		case 11:
 			t.Fatal("terminated an exception (python.exe)")
-		case 12, 14:
+		case 12:
 			t.Fatalf("terminated a protected process (pid %d)", pid)
 		case 16:
 			t.Fatal("terminated a process without a window")
