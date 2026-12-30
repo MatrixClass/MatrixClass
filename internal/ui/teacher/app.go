@@ -272,6 +272,13 @@ type App struct {
 	powerMessage             string
 	powerSeconds             string
 	powerError               string
+	closeProgramsOpen        bool
+	closeProgramsTargets     []string
+	closeProgramsKeep        string
+	closeProgramsError       string
+	closeProgramsMu          sync.Mutex
+	closeProgramsClosed      int
+	closeProgramsMachines    int
 	classOpen                bool
 	classEditIdx             int
 	classDeleteIdx           int
@@ -832,6 +839,7 @@ func (a *App) BuildMenu() *mygo.Menu {
 				{Label: "屏幕监控墙", Accelerator: "F7", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.ToggleMonitor() }},
 				{Label: "远程控制选中学生", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.StartRemoteControl(a.selectedID) }},
 				{Label: "黑屏锁定/解锁", Accelerator: "F8", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.ToggleScreenLock() }},
+				{Label: "关闭学生机所有程序...", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.openCloseProgramsDialog() }},
 				{Label: "重置学生端退出密码", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.resetStudentExitPassword() }},
 				mygo.Separator(),
 				{Label: "远程开机 (WOL)", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.ExecutePower(core.PowerWake) }},
@@ -897,6 +905,10 @@ func (a *App) View(c *ui.Context) {
 
 	ui.Modal(c, &a.powerOpen, func() {
 		a.buildPowerDialog(c, pal)
+	})
+
+	ui.Modal(c, &a.closeProgramsOpen, func() {
+		a.buildCloseProgramsDialog(c, pal)
 	})
 	if !a.exitPassOpen {
 		a.exitPassTargets = nil

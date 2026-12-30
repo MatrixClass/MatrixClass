@@ -233,6 +233,81 @@ func (p *PolicyEnforcer) EnforceProcessesOnce() ([]ProcessInfo, error) {
 	return terminated, errors.Join(errs...)
 }
 
+// CloseAllExcept closes every running program except the ones matching keep
+// (same name/path patterns as the policy whitelist) and the protected ones:
+// system and session processes, the shell, this client. Each program is asked
+// to close first and force-terminated when it is still running after
+// closeGracePeriod, so a class cleanup does not leave "save changes?" dialogs
+// behind. It returns what was closed and what another account owns.
+func (p *PolicyEnforcer) CloseAllExcept(keep []string) ([]ProcessInfo, []ProcessInfo, error) {
+	p.mu.RLock()
+	inspector := p.inspector
+	selfPID := p.selfPID
+	protected := p.protected
+	protGlobs := p.protGlobs
+	p.mu.RUnlock()
+
+	procs, err := inspector.ListProcesses()
+	if err != nil {
+		return nil, nil, err
+	}
+	// On Windows only the programs the student can see (a visible, titled
+	// window) are closed; services, tray agents and input methods stay.
+	windowed := visibleProgramPIDs()
+	keepRule := core.PolicyRule{AllowedApps: keep}
+	var targets []ProcessInfo
+	for _, proc := range procs {
+		if proc.PID == 0 || proc.PID == selfPID || proc.Name == "" {
+			continue
+		}
+		if windowed != nil && !windowed[proc.PID] {
+			continue
+		}
+		if isProtectedProcessName(proc.Name, protected, protGlobs) {
+			continue
+		}
+		if processAllowedByPattern(proc, keepRule) {
+			continue
+		}
+		targets = append(targets, proc)
+	}
+	if len(targets) == 0 {
+		return nil, nil, nil
+	}
+	for _, proc := range targets {
+		requestClose(proc.PID)
+	}
+	time.Sleep(closeGracePeriod)
+
+	// Programs that honoured WM_CLOSE are gone from the second listing; only
+	// what is still there needs terminating, and counting it this way keeps
+	// "already exited" out of the error path.
+	remaining := map[uint32]bool{}
+	if after, err := inspector.ListProcesses(); err == nil {
+		for _, proc := range after {
+			remaining[proc.PID] = true
+		}
+	}
+	var closed, failed []ProcessInfo
+	var errs []error
+	for _, proc := range targets {
+		if !remaining[proc.PID] {
+			closed = append(closed, proc)
+			continue
+		}
+		err := inspector.TerminateProcess(proc.PID)
+		switch {
+		case err == nil:
+			closed = append(closed, proc)
+		case errors.Is(err, os.ErrPermission):
+			failed = append(failed, proc)
+		default:
+			errs = append(errs, fmt.Errorf("terminate %s (pid=%d): %w", proc.Name, proc.PID, err))
+		}
+	}
+	return closed, failed, errors.Join(errs...)
+}
+
 func (p *PolicyEnforcer) StartMonitor(ctx context.Context) {
 	p.StopMonitor()
 

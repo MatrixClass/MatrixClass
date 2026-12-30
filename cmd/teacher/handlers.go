@@ -173,6 +173,11 @@ func (rt *Runtime) wireHandlers() {
 			if json.Unmarshal(env.Payload, &result) == nil {
 				rt.App.RecordPolicyResult(senderID, env.RequestID, result)
 			}
+		case protocol.MsgCloseProgramsOK:
+			var result core.CloseProgramsResult
+			if json.Unmarshal(env.Payload, &result) == nil {
+				rt.App.RecordCloseProgramsResult(result)
+			}
 		case protocol.MsgCheckInSubmit:
 			var req struct {
 				StudentID string `json:"student_id"`
@@ -328,6 +333,7 @@ func requiresRegisteredStudent(msgType protocol.MsgType) bool {
 	switch msgType {
 	case protocol.MsgPolicyResult, protocol.MsgCheckInSubmit, protocol.MsgHandRaise, protocol.MsgChat,
 		protocol.MsgExamAnswer, protocol.MsgFileRetryReq, protocol.MsgVideoFrame,
+		protocol.MsgCloseProgramsOK,
 		protocol.MsgRemoteAppListResp, protocol.MsgRemoteAppResult,
 		protocol.MsgRemoteCommandOutput, protocol.MsgRemoteCommandResult:
 		return true

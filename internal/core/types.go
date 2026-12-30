@@ -239,6 +239,21 @@ type PowerCommand struct {
 	Force   bool        `json:"force,omitempty"`
 }
 
+// CloseProgramsRequest asks a student machine to close every running program.
+// Keep lists the exceptions by process name or path pattern (the same syntax
+// as the policy whitelist); system processes and the student itself are never
+// closed whatever Keep says.
+type CloseProgramsRequest struct {
+	Keep []string `json:"keep,omitempty"`
+}
+
+// CloseProgramsResult is what a student reports back: the programs it closed
+// and the ones another account owns, which it cannot end.
+type CloseProgramsResult struct {
+	Closed []string `json:"closed,omitempty"`
+	Failed []string `json:"failed,omitempty"`
+}
+
 type TransferDirection string
 
 const (

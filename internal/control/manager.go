@@ -91,6 +91,20 @@ func (m *Manager) ExecutePower(cmd core.PowerCommand) error {
 	return m.power.Execute(cmd)
 }
 
+// CloseAllPrograms closes every running program but keep (exceptions) and
+// returns their names, plus the ones another account owns.
+func (m *Manager) CloseAllPrograms(keep []string) (core.CloseProgramsResult, error) {
+	closed, failed, err := m.policy.CloseAllExcept(keep)
+	result := core.CloseProgramsResult{}
+	for _, proc := range closed {
+		result.Closed = append(result.Closed, proc.Name)
+	}
+	for _, proc := range failed {
+		result.Failed = append(result.Failed, proc.Name)
+	}
+	return result, err
+}
+
 func (m *Manager) Start(ctx context.Context) (string, error) {
 	m.policy.StartMonitor(ctx)
 	if m.proxyAddr == "" {

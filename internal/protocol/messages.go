@@ -91,6 +91,8 @@ const (
 	MsgDeviceRename    MsgType = 71
 	MsgClassDismiss    MsgType = 72
 	MsgLinkSpeed       MsgType = 73
+	MsgClosePrograms   MsgType = 74
+	MsgCloseProgramsOK MsgType = 75
 )
 
 var (

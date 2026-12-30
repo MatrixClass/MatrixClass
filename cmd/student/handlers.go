@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -345,6 +346,18 @@ func (rt *Runtime) wireHandlers() {
 			if err := json.Unmarshal(env.Payload, &cmd); err == nil {
 				_ = rt.Control.ExecutePower(cmd)
 			}
+		case protocol.MsgClosePrograms:
+			var req core.CloseProgramsRequest
+			_ = json.Unmarshal(env.Payload, &req)
+			result, err := rt.Control.CloseAllPrograms(req.Keep)
+			if err != nil {
+				log.Printf("close all programs: %v", err)
+			}
+			if reply, rerr := protocol.NewEnvelope(protocol.MsgCloseProgramsOK, rt.studentID, result); rerr == nil && env.RequestID != "" {
+				reply.RequestID, reply.Channel, reply.Timestamp = env.RequestID, env.Channel, time.Now().UnixMilli()
+				_ = sess.SendEnvelope(reply)
+			}
+			rt.App.SetStatusNote(fmt.Sprintf("教师已关闭本机 %d 个程序", len(result.Closed)))
 		case protocol.MsgRemoteInputEvent:
 			var ev core.RemoteInputEvent
 			if err := json.Unmarshal(env.Payload, &ev); err == nil {
