@@ -3,6 +3,7 @@ package teacher
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -30,7 +31,8 @@ func (a *App) requestProgramList() {
 // closeOneProgram closes a single program on the targets, like 极域's
 // 终止应用程序 on a process row.
 func (a *App) closeOneProgram(name string) {
-	a.sendControlEnvelope(protocol.MsgClosePrograms, core.CloseProgramsRequest{Only: []string{name}}, a.closeProgramsTargets)
+	requestID := fmt.Sprintf("close-%d", time.Now().UnixNano())
+	a.sendControlEnvelopeWithRequest(protocol.MsgClosePrograms, core.CloseProgramsRequest{Only: []string{name}}, a.closeProgramsTargets, requestID)
 	kept := a.closePrograms[:0]
 	for _, program := range a.closePrograms {
 		if program.Name != name {
@@ -100,7 +102,7 @@ func (a *App) confirmCloseProgramsDialog() {
 	a.closeProgramsMu.Lock()
 	a.closeProgramsClosed, a.closeProgramsMachines = 0, 0
 	a.closeProgramsMu.Unlock()
-	a.sendControlEnvelope(protocol.MsgClosePrograms, req, a.closeProgramsTargets)
+	a.sendControlEnvelopeWithRequest(protocol.MsgClosePrograms, req, a.closeProgramsTargets, fmt.Sprintf("closeall-%d", time.Now().UnixNano()))
 	if len(a.closeProgramsTargets) == 0 {
 		a.statusNote = "已向全班下发：关闭正在运行的程序"
 	} else {
