@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -233,13 +234,53 @@ func (p *PolicyEnforcer) EnforceProcessesOnce() ([]ProcessInfo, error) {
 	return terminated, errors.Join(errs...)
 }
 
-// CloseAllExcept closes every running program except the ones matching keep
-// (same name/path patterns as the policy whitelist) and the protected ones:
-// system and session processes, the shell, this client. Each program is asked
-// to close first and force-terminated when it is still running after
-// closeGracePeriod, so a class cleanup does not leave "save changes?" dialogs
-// behind. It returns what was closed and what another account owns.
-func (p *PolicyEnforcer) CloseAllExcept(keep []string) ([]ProcessInfo, []ProcessInfo, error) {
+// ListPrograms returns the programs a teacher could close: processes that own
+// a visible window, one entry per name, without the protected ones and this
+// client.
+func (p *PolicyEnforcer) ListPrograms() ([]core.ProgramInfo, error) {
+	p.mu.RLock()
+	inspector := p.inspector
+	selfPID := p.selfPID
+	protected := p.protected
+	protGlobs := p.protGlobs
+	p.mu.RUnlock()
+
+	procs, err := inspector.ListProcesses()
+	if err != nil {
+		return nil, err
+	}
+	windowed := visibleProgramPIDs()
+	seen := make(map[string]bool, len(procs))
+	var out []core.ProgramInfo
+	for _, proc := range procs {
+		if proc.PID == 0 || proc.PID == selfPID || proc.Name == "" {
+			continue
+		}
+		if windowed != nil && !windowed[proc.PID] {
+			continue
+		}
+		if isProtectedProcessName(proc.Name, protected, protGlobs) {
+			continue
+		}
+		key := normalizeAppName(proc.Name)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, core.ProgramInfo{Name: proc.Name, Path: proc.Path})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// ClosePrograms closes running programs: only names the ones to close (empty =
+// every program but keep), keep lists exceptions. Both use the policy's
+// name/path patterns, and protected processes (system, shell, this client) are
+// never closed. Each program is asked to close first and force-terminated when
+// it is still running after closeGracePeriod, so a class cleanup does not leave
+// "save changes?" dialogs behind. It returns what was closed and what another
+// account owns.
+func (p *PolicyEnforcer) ClosePrograms(only, keep []string) ([]ProcessInfo, []ProcessInfo, error) {
 	p.mu.RLock()
 	inspector := p.inspector
 	selfPID := p.selfPID
@@ -254,6 +295,7 @@ func (p *PolicyEnforcer) CloseAllExcept(keep []string) ([]ProcessInfo, []Process
 	// On Windows only the programs the student can see (a visible, titled
 	// window) are closed; services, tray agents and input methods stay.
 	windowed := visibleProgramPIDs()
+	onlyRule := core.PolicyRule{AllowedApps: only}
 	keepRule := core.PolicyRule{AllowedApps: keep}
 	var targets []ProcessInfo
 	for _, proc := range procs {
@@ -264,6 +306,9 @@ func (p *PolicyEnforcer) CloseAllExcept(keep []string) ([]ProcessInfo, []Process
 			continue
 		}
 		if isProtectedProcessName(proc.Name, protected, protGlobs) {
+			continue
+		}
+		if len(only) > 0 && !processAllowedByPattern(proc, onlyRule) {
 			continue
 		}
 		if processAllowedByPattern(proc, keepRule) {

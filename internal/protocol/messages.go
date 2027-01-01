@@ -93,6 +93,8 @@ const (
 	MsgLinkSpeed       MsgType = 73
 	MsgClosePrograms   MsgType = 74
 	MsgCloseProgramsOK MsgType = 75
+	MsgProgramListReq  MsgType = 76
+	MsgProgramListResp MsgType = 77
 )
 
 var (

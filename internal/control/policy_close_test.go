@@ -31,7 +31,7 @@ func TestCloseAllExceptKeepsExceptionsProtocolAndSelf(t *testing.T) {
 	}
 	enforcer := NewPolicyEnforcer(PolicyOptions{Inspector: inspector, SelfPID: 99})
 
-	closed, failed, err := enforcer.CloseAllExcept([]string{"python.exe"})
+	closed, failed, err := enforcer.ClosePrograms(nil, []string{"python.exe"})
 	if err != nil {
 		t.Fatalf("CloseAllExcept: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestCloseAllExceptCountsSelfClosedAsClosed(t *testing.T) {
 		{{PID: 2, Name: "mspaint.exe"}},
 	}}
 	enforcer := NewPolicyEnforcer(PolicyOptions{Inspector: inspector, SelfPID: 99})
-	closed, failed, err := enforcer.CloseAllExcept(nil)
+	closed, failed, err := enforcer.ClosePrograms(nil, nil)
 	if err != nil {
 		t.Fatalf("CloseAllExcept: %v", err)
 	}
@@ -79,6 +79,48 @@ func TestCloseAllExceptCountsSelfClosedAsClosed(t *testing.T) {
 	}
 	if len(inspector.terminated) != 1 || inspector.terminated[0] != 2 {
 		t.Fatalf("terminated = %v, want only the survivor (pid 2)", inspector.terminated)
+	}
+}
+
+// 关单个程序：Only 只命中它，别的窗口程序不动；列表接口同样只报告教师能关的
+// （有窗口、非受保护）程序，且同名进程只出现一次。
+func TestCloseProgramsOnlyAndList(t *testing.T) {
+	oldWait, oldWindowed := closeGracePeriod, visibleProgramPIDs
+	closeGracePeriod = 0
+	visibleProgramPIDs = func() map[uint32]bool {
+		return map[uint32]bool{10: true, 11: true, 12: true, 21: true}
+	}
+	defer func() { closeGracePeriod, visibleProgramPIDs = oldWait, oldWindowed }()
+
+	inspector := &mockProcessInspector{procs: []ProcessInfo{
+		{PID: 10, Name: "chrome.exe", Path: `C:\chrome.exe`},
+		{PID: 11, Name: "python.exe"},
+		{PID: 12, Name: "explorer.exe"}, // protected
+		{PID: 20, Name: "notepad.exe"},  // no window
+		{PID: 21, Name: "chrome.exe"},   // second window of the same program
+	}}
+	enforcer := NewPolicyEnforcer(PolicyOptions{Inspector: inspector, SelfPID: 99})
+
+	closed, failed, err := enforcer.ClosePrograms([]string{"chrome.exe"}, nil)
+	if err != nil {
+		t.Fatalf("ClosePrograms: %v", err)
+	}
+	if len(closed) != 2 || closed[0].Name != "chrome.exe" || closed[1].Name != "chrome.exe" || len(failed) != 0 {
+		t.Fatalf("closed = %+v failed = %+v, want both chrome.exe windows and nothing else", closed, failed)
+	}
+	if len(inspector.terminated) != 2 || inspector.terminated[0] != 10 || inspector.terminated[1] != 21 {
+		t.Fatalf("terminated = %v, want [10 21] only", inspector.terminated)
+	}
+
+	programs, err := enforcer.ListPrograms()
+	if err != nil {
+		t.Fatalf("ListPrograms: %v", err)
+	}
+	if len(programs) != 2 || programs[0].Name != "chrome.exe" || programs[1].Name != "python.exe" {
+		t.Fatalf("programs = %+v, want chrome.exe and python.exe once each", programs)
+	}
+	if programs[0].Path != `C:\chrome.exe` {
+		t.Fatalf("path = %q, want the executable path kept", programs[0].Path)
 	}
 }
 

@@ -276,6 +276,7 @@ type App struct {
 	closeProgramsTargets     []string
 	closeProgramsKeep        string
 	closeProgramsError       string
+	closePrograms            []core.ProgramInfo
 	closeProgramsMu          sync.Mutex
 	closeProgramsClosed      int
 	closeProgramsMachines    int

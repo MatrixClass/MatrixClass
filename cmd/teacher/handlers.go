@@ -273,7 +273,7 @@ func (rt *Runtime) wireHandlers() {
 					})
 				}
 			}
-		case protocol.MsgRemoteAppListResp, protocol.MsgRemoteAppResult, protocol.MsgRemoteCommandOutput, protocol.MsgRemoteCommandResult:
+		case protocol.MsgRemoteAppListResp, protocol.MsgRemoteAppResult, protocol.MsgRemoteCommandOutput, protocol.MsgRemoteCommandResult, protocol.MsgProgramListResp:
 			rt.App.HandleRemoteEnvelope(env)
 		case protocol.MsgVideoFrame:
 			var pkt videoStreamPacket
@@ -333,7 +333,7 @@ func requiresRegisteredStudent(msgType protocol.MsgType) bool {
 	switch msgType {
 	case protocol.MsgPolicyResult, protocol.MsgCheckInSubmit, protocol.MsgHandRaise, protocol.MsgChat,
 		protocol.MsgExamAnswer, protocol.MsgFileRetryReq, protocol.MsgVideoFrame,
-		protocol.MsgCloseProgramsOK,
+		protocol.MsgCloseProgramsOK, protocol.MsgProgramListResp,
 		protocol.MsgRemoteAppListResp, protocol.MsgRemoteAppResult,
 		protocol.MsgRemoteCommandOutput, protocol.MsgRemoteCommandResult:
 		return true

@@ -91,10 +91,10 @@ func (m *Manager) ExecutePower(cmd core.PowerCommand) error {
 	return m.power.Execute(cmd)
 }
 
-// CloseAllPrograms closes every running program but keep (exceptions) and
+// ClosePrograms closes running programs (see PolicyEnforcer.ClosePrograms) and
 // returns their names, plus the ones another account owns.
-func (m *Manager) CloseAllPrograms(keep []string) (core.CloseProgramsResult, error) {
-	closed, failed, err := m.policy.CloseAllExcept(keep)
+func (m *Manager) ClosePrograms(only, keep []string) (core.CloseProgramsResult, error) {
+	closed, failed, err := m.policy.ClosePrograms(only, keep)
 	result := core.CloseProgramsResult{}
 	for _, proc := range closed {
 		result.Closed = append(result.Closed, proc.Name)
@@ -103,6 +103,11 @@ func (m *Manager) CloseAllPrograms(keep []string) (core.CloseProgramsResult, err
 		result.Failed = append(result.Failed, proc.Name)
 	}
 	return result, err
+}
+
+// ListPrograms lists the programs currently running on this machine.
+func (m *Manager) ListPrograms() ([]core.ProgramInfo, error) {
+	return m.policy.ListPrograms()
 }
 
 func (m *Manager) Start(ctx context.Context) (string, error) {

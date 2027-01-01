@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"nexlab/internal/core"
 	"nexlab/internal/protocol"
 	"nexlab/internal/remoteexec"
 	"nexlab/internal/ui/theme"
@@ -101,6 +102,11 @@ func (a *App) handleRemoteEnvelope(env protocol.Envelope) {
 		if json.Unmarshal(env.Payload, &apps) == nil {
 			a.remoteApps = apps
 			a.statusNote = fmt.Sprintf("已获取 %d 个可用应用", len(apps))
+		}
+	case protocol.MsgProgramListResp:
+		var programs []core.ProgramInfo
+		if json.Unmarshal(env.Payload, &programs) == nil {
+			a.closePrograms = programs
 		}
 	case protocol.MsgRemoteCommandOutput:
 		var output remoteexec.CommandOutput
